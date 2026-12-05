@@ -1,0 +1,8 @@
+pymobiledevice3==11.67.1
+pmd-pytcp==0.3.9
+pytun-pmd3==3.0.3
+sslpsk-pmd3==1.2.2
+qh3==1.9.4
+ipsw_parser==1.9.2
+pyimg4==0.8.9
+psutil==7.2.2
