@@ -94,9 +94,9 @@ do_install() {
   command -v curl >/dev/null 2>&1 || fail "需要 curl"
   asset="$(detect_asset)"
   printf '获取最新版本信息…\n'
-  release="$(curl_auth "$API")" || fail "无法访问 GitHub API（私有仓库请设置 GITHUB_TOKEN）"
+  release="$(curl_auth "$API")" || fail "无法访问 GitHub API（可能是速率限制，请设置 GITHUB_TOKEN）"
   tag="$(json_field "$release" tag_name)"
-  [[ -n "$tag" ]] || fail "Release 响应中没有 tag_name（私有仓库请设置 GITHUB_TOKEN）"
+  [[ -n "$tag" ]] || fail "暂无 Release 或 API 响应异常（可设置 GITHUB_TOKEN 后重试）"
 
   binary_url="$(asset_url "$release" "$asset")"
   sums_url="$(asset_url "$release" "SHA256SUMS")"
