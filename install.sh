@@ -71,12 +71,16 @@ json_field() {
 }
 
 asset_url() {
-  # $1 = raw JSON, $2 = asset file name
-  printf '%s' "$1" | tr ',' '\n' \
-    | grep '"browser_download_url"' \
-    | grep -F "\"$2\"" \
-    | head -1 \
-    | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/'
+  # $1 = raw JSON, $2 = asset file name. Match on the URL's basename: splitting
+  # JSON on commas would separate an asset's "name" from its download URL.
+  local release="$1" name="$2" url
+  while IFS= read -r url; do
+    case "$url" in
+      */"$name") printf '%s\n' "$url"; return 0 ;;
+    esac
+  done < <(printf '%s' "$release" \
+    | grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*"' \
+    | sed 's/.*:[[:space:]]*"\([^"]*\)"/\1/')
 }
 
 sha256_of() {
@@ -90,7 +94,7 @@ sha256_of() {
 }
 
 do_install() {
-  local asset tag release binary_url sums_url tmp expected actual
+  local asset tag release binary_url sums_url expected actual
   command -v curl >/dev/null 2>&1 || fail "需要 curl"
   asset="$(detect_asset)"
   printf '获取最新版本信息…\n'
@@ -104,7 +108,7 @@ do_install() {
   [[ -n "$sums_url" ]] || fail "Release 中没有 SHA256SUMS"
 
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
+  trap 'rm -rf "${tmp:-}"' EXIT
   printf '下载 %s（%s）…\n' "$tag" "$asset"
   curl_auth -o "$tmp/$asset" "$binary_url"
   curl_auth -o "$tmp/SHA256SUMS" "$sums_url"
