@@ -55,14 +55,17 @@
 
 ## 安装与卸载
 
-从 GitHub Release 下载并安装到 `~/.local/bin`（可用 `GPS_INSTALL_DIR` 覆盖）：
-
-本仓库目前是**私有仓库**，获取脚本与下载 Release 资产都需要带 token：
+仓库是公开的，可以直接用 curl 拉取脚本并执行，从最新 GitHub Release 下载二进制并安装到
+`~/.local/bin`（可用 `GPS_INSTALL_DIR` 覆盖）：
 
 ```bash
-export GITHUB_TOKEN=ghp_xxx
-curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -o install.sh \
-  https://raw.githubusercontent.com/Tao31415/gps-faker/main/install.sh
+curl -fsSL https://raw.githubusercontent.com/Tao31415/gps-faker/main/install.sh | bash
+```
+
+也可以先下载再执行（便于检查脚本内容）：
+
+```bash
+curl -fsSL -O https://raw.githubusercontent.com/Tao31415/gps-faker/main/install.sh
 chmod +x install.sh
 ./install.sh
 ```
@@ -70,8 +73,10 @@ chmod +x install.sh
 卸载（只删除二进制，不删除你自己的 `gps.json`）：
 
 ```bash
-./install.sh uninstall
+curl -fsSL https://raw.githubusercontent.com/Tao31415/gps-faker/main/install.sh | bash -s -- uninstall
 ```
+
+如需提高 GitHub API 速率限制，可选设置 `GITHUB_TOKEN`，公开仓库下不是必需的。
 
 ## 版本 / 环境检查 / 更新
 
@@ -85,7 +90,7 @@ gps update --yes         # 下载并更新到最新版本（校验 SHA256）
 ```
 
 `update` 会校验 `SHA256SUMS`；在 Windows 上因无法覆盖正在运行的 exe，会下载为 `gps.exe.new` 并提示手动替换。
-私有仓库更新时同样需要 `GITHUB_TOKEN` 环境变量。
+公开仓库无需 token；可选设置 `GITHUB_TOKEN` 以提高 API 速率限制。
 
 ## 快速开始
 
