@@ -58,9 +58,9 @@ detect_asset() {
 curl_auth() {
   # shellcheck disable=SC2046
   if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    curl -fsSL --retry 2 -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" "$@"
+    curl -fsSL --retry-all-errors --retry 5 --retry-delay 2 -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" "$@"
   else
-    curl -fsSL --retry 2 -H "Accept: application/vnd.github+json" "$@"
+    curl -fsSL --retry-all-errors --retry 5 --retry-delay 2 -H "Accept: application/vnd.github+json" "$@"
   fi
 }
 
@@ -110,8 +110,10 @@ do_install() {
   tmp="$(mktemp -d)"
   trap 'rm -rf "${tmp:-}"' EXIT
   printf '下载 %s（%s）…\n' "$tag" "$asset"
-  curl_auth -o "$tmp/$asset" "$binary_url"
-  curl_auth -o "$tmp/SHA256SUMS" "$sums_url"
+  curl_auth -o "$tmp/$asset" "$binary_url" \
+    || fail "下载二进制失败（release-assets.githubusercontent.com 连接异常）。可尝试开启/关闭代理后重试：proxy 或 unproxy"
+  curl_auth -o "$tmp/SHA256SUMS" "$sums_url" \
+    || fail "下载 SHA256SUMS 失败，请检查网络或代理"
 
   expected="$(awk -v n="$asset" '$2 == n || $2 == "*" n {print $1}' "$tmp/SHA256SUMS")"
   [[ -n "$expected" ]] || fail "SHA256SUMS 中没有 $asset"
