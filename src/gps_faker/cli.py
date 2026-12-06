@@ -10,7 +10,7 @@ DEFAULT_LONGITUDE = 114.455634
 
 
 async def run_bridge(config: dict[str, Any]) -> None:
-    from location_bridge import main as bridge_main
+    from gps_faker.location_bridge import main as bridge_main
 
     await bridge_main(config)
 
@@ -21,9 +21,21 @@ def configure_console() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+def bundled_gps_file() -> Path | None:
+    """Path to the gps.json bundled into the PyInstaller onefile archive."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    return Path(bundle) / "gps.json" if bundle else None
+
+
 def default_gps_file() -> str:
     base = Path(sys.executable if getattr(sys, "frozen", False) else __file__)
-    return str(base.resolve().with_name("gps.json"))
+    external = base.resolve().with_name("gps.json")
+    if external.exists():
+        return str(external)
+    bundled = bundled_gps_file()
+    if bundled is not None and bundled.exists():
+        return str(bundled)
+    return str(external)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -79,11 +91,11 @@ def main() -> None:
     try:
         asyncio.run(run_bridge(build_config(args)))
     except KeyboardInterrupt:
-        from location_bridge import emit
+        from gps_faker.location_bridge import emit
 
         emit("interrupted")
     except Exception as error:
-        from location_bridge import emit
+        from gps_faker.location_bridge import emit
 
         emit("error", error=str(error))
         raise SystemExit(1) from error

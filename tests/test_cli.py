@@ -6,7 +6,7 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-import cli
+from gps_faker import cli
 
 
 class CliTests(unittest.TestCase):
@@ -23,13 +23,15 @@ class CliTests(unittest.TestCase):
         self.assertTrue(args.gps_file.endswith("gps.json"))
 
     def test_explicit_gps_file_overrides_default(self):
-        with patch.object(cli, "default_gps_file", return_value=r"C:\app\gps.json"):
+        default = str(Path("app") / "gps.json")
+        with patch.object(cli, "default_gps_file", return_value=default):
             args = cli.parse_args(["--gps-file", "custom.json"])
 
         self.assertEqual(args.gps_file, "custom.json")
 
     def test_explicit_coordinates_disable_default_file(self):
-        with patch.object(cli, "default_gps_file", return_value=r"C:\app\gps.json"):
+        default = str(Path("app") / "gps.json")
+        with patch.object(cli, "default_gps_file", return_value=default):
             args = cli.parse_args(["--lat", "31.1", "--lng", "121.2"])
 
         self.assertIsNone(args.gps_file)
