@@ -40,6 +40,13 @@ _COLORS = {
 }
 _RESET = "\033[0m"
 
+BANNER = r""" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗ 
+██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
+██║  ███╗██████╔╝███████╗    █████╗  ███████║█████╔╝ █████╗  ██████╔╝
+██║   ██║██╔═══╝ ╚════██║    ██╔══╝  ██╔══██║██╔═██╗ ██╔══╝  ██╔══██╗
+╚██████╔╝██║     ███████║    ██║     ██║  ██║██║  ██╗███████╗██║  ██║
+ ╚═════╝ ╚═╝     ╚══════╝    ╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝"""
+
 
 class ReadableFormatter(logging.Formatter):
     """Short timestamp + level + message; colors only on a real TTY."""
@@ -58,13 +65,16 @@ class ReadableFormatter(logging.Formatter):
         return f"{stamp} [{level}] {message}"
 
 
+def use_color() -> bool:
+    return bool(getattr(sys.stderr, "isatty", lambda: False)()) and not os.environ.get("NO_COLOR")
+
+
 def configure_logging(quiet: bool = False, verbose: bool = False) -> None:
     LOG.handlers.clear()
     LOG.setLevel(logging.DEBUG if verbose else logging.INFO)
     LOG.disabled = quiet
     handler = logging.StreamHandler(sys.stderr)
-    color = bool(getattr(sys.stderr, "isatty", lambda: False)()) and not os.environ.get("NO_COLOR")
-    handler.setFormatter(ReadableFormatter(color=color))
+    handler.setFormatter(ReadableFormatter(color=use_color()))
     LOG.addHandler(handler)
 
 
@@ -73,6 +83,10 @@ def log(message: str, level: int = logging.INFO) -> None:
 
 
 def startup_banner(config: dict[str, Any]) -> None:
+    if not LOG.disabled:
+        art = f"\033[36m{BANNER}\033[0m" if use_color() else BANNER
+        print(f"\n{art}\n", file=sys.stderr, flush=True)
+
     source = config.get("gps_file")
     if not source:
         source = f"静态坐标 ({config['latitude']}, {config['longitude']})"

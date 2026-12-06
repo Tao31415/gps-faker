@@ -110,7 +110,7 @@ gps update --yes         # 下载并更新到最新版本（校验 SHA256）
 ### 优雅退出与日志
 
 - 按 **Ctrl+C** 或发送 **SIGTERM** 会停止循环、清除模拟位置、输出 `interrupted` 与 `cleared` 事件后退出。
-- 启动时会在 stderr 打印版本、平台、命令、间隔、坐标来源与退出提示。
+- 启动时会在 stderr 打印 ASCII banner 以及版本、平台、命令、间隔、坐标来源与退出提示。
 - `--quiet` 只保留 stdout 的 JSON 事件；`--verbose` 输出每次设置坐标的调试日志。
 - 设置 `NO_COLOR=1` 可关闭彩色日志。
 

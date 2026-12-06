@@ -14,6 +14,8 @@ from gps_faker.runtime import (
     FAIL,
     OK,
     WARN,
+    BANNER,
+    LOG,
     ReadableFormatter,
     _parse_version,
     _verify_checksum,
@@ -22,6 +24,7 @@ from gps_faker.runtime import (
     environment_checks,
     format_checks,
     latest_release,
+    startup_banner,
     version_text,
     wait_or_shutdown,
 )
@@ -52,6 +55,25 @@ class RuntimeTests(unittest.TestCase):
         text = format_checks(checks)
         self.assertIn("[ OK ] 系统: macOS", text)
         self.assertIn("1 项失败，1 项警告", text)
+
+    def test_startup_banner_prints_art_unless_quiet(self):
+        config = {
+            "command": "loop",
+            "latitude": 1,
+            "longitude": 2,
+            "interval_ms": 1000,
+            "count": 0,
+            "gps_file": "gps.json",
+        }
+        stderr = io.StringIO()
+        with patch.object(LOG, "disabled", False), contextlib.redirect_stderr(stderr):
+            startup_banner(config)
+        self.assertIn(BANNER, stderr.getvalue())
+
+        quiet = io.StringIO()
+        with patch.object(LOG, "disabled", True), contextlib.redirect_stderr(quiet):
+            startup_banner(config)
+        self.assertNotIn("██", quiet.getvalue())
 
     def test_environment_checks_return_valid_shape(self):
         with patch("gps_faker.runtime._check_devices", return_value=("USB 设备", OK, "1 台设备")):
