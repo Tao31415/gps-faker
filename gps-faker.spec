@@ -101,7 +101,8 @@ exe = EXE(
     name="gps",
     debug=False,
     bootloader_ignore_signals=False,
-    strip=True,
+    # Stripping PE DLLs on Windows corrupts python312.dll (LoadLibrary fails).
+    strip=not WINDOWS,
     upx=False,
     console=True,
 )
