@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import random
 import re
@@ -9,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from gps_faker.runtime import log, wait_or_shutdown
 from packaging.version import Version
 
 from pymobiledevice3 import usbmux
@@ -80,9 +82,11 @@ async def developer_mode_status(lockdown) -> bool | None:
 
 async def run_session(simulator, config: dict[str, Any], info: dict[str, Any], method: str) -> None:
     command = config["command"]
+    shutdown = config.get("_shutdown_event")
     if command == "clear":
         await simulator.clear()
         emit("cleared", **info, method=method)
+        log("位置模拟已清除")
         return
 
     latitude = float(config["latitude"])
@@ -92,26 +96,39 @@ async def run_session(simulator, config: dict[str, Any], info: dict[str, Any], m
     gps_file = config.get("gps_file")
     if gps_file:
         emit("ready", **info, method=method, gps_file=gps_file, interval_ms=int(config["interval_ms"]))
+        log(f"开始循环：{method} | 坐标文件 {gps_file} | 间隔 {int(config['interval_ms'])} ms | 次数 {count or '无限'}")
     else:
         emit("ready", **info, method=method, latitude=latitude, longitude=longitude, interval_ms=int(config["interval_ms"]))
+        log(f"开始循环：{method} | 坐标 ({latitude}, {longitude}) | 间隔 {int(config['interval_ms'])} ms | 次数 {count or '无限'}")
 
     failure: BaseException | None = None
     try:
         iteration = 0
         while count == 0 or iteration < count:
+            if shutdown is not None and shutdown.is_set():
+                emit("interrupted", **info, method=method)
+                log("收到退出信号，正在清理…", logging.WARNING)
+                break
             if gps_file:
                 try:
                     latitude, longitude = read_gps_file(gps_file)
                 except (OSError, ValueError) as error:
                     emit("gps_error", **info, error=str(error))
-                    await asyncio.sleep(interval)
+                    log(f"坐标文件读取失败: {error}", logging.ERROR)
+                    if await wait_or_shutdown(interval, shutdown):
+                        emit("interrupted", **info, method=method)
+                        break
                     continue
             await simulator.set(latitude, longitude)
             iteration += 1
             emit("set", **info, iteration=iteration, latitude=latitude, longitude=longitude)
+            log(f"[{iteration}] lat={latitude:.10f} lng={longitude:.10f}", logging.DEBUG)
             if count != 0 and iteration >= count:
                 break
-            await asyncio.sleep(interval)
+            if await wait_or_shutdown(interval, shutdown):
+                emit("interrupted", **info, method=method)
+                log("收到退出信号，正在清理…", logging.WARNING)
+                break
     except BaseException as error:
         failure = error
         raise
@@ -119,8 +136,10 @@ async def run_session(simulator, config: dict[str, Any], info: dict[str, Any], m
         try:
             await simulator.clear()
             emit("cleared", **info, method=method)
+            log("位置模拟已清除")
         except Exception as clear_error:
             emit("clear_error", **info, method=method, error=str(clear_error))
+            log(f"清除失败: {clear_error}", logging.ERROR)
             if failure is None:
                 raise
 
@@ -157,11 +176,11 @@ async def main(config: dict[str, Any] | None = None) -> None:
         info["developer_mode"] = await developer_mode_status(lockdown)
         if config["command"] == "info":
             modern = Version(lockdown.product_version).major >= 17
-            emit(
-                "info",
-                **info,
-                location_method="DVT LocationSimulation / userspace RSD" if modern else "com.apple.dt.simulatelocation",
+            location_method = (
+                "DVT LocationSimulation / userspace RSD" if modern else "com.apple.dt.simulatelocation"
             )
+            log(f"设备 {info['name']} | iOS {info['ios']} | 定位方式 {location_method}")
+            emit("info", **info, location_method=location_method)
             return
 
         if info["developer_mode"] is False:

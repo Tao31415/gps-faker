@@ -14,22 +14,16 @@ env:
   PYTHON_VERSION: '3.12'
 
 jobs:
-  build:
-    name: Build ${{ matrix.target }}
+  test:
+    name: Test ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
-            target: macos-arm64
-            artifact: gps-macos-arm64
-          - os: windows-latest
-            target: windows-x86_64
-            artifact: gps-windows-x86_64.exe
-          - os: ubuntu-latest
-            target: linux-x86_64
-            artifact: gps-linux-x86_64
+          - { os: macos-15, target: macos-arm64 }
+          - { os: windows-latest, target: windows-x86_64 }
+          - { os: ubuntu-latest, target: linux-x86_64 }
     steps:
       - uses: actions/checkout@v4
 
@@ -41,11 +35,41 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --frozen --extra dev
 
-      - name: Test
+      - name: Run tests
         run: uv run pytest
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: macos-arm64, artifact: gps-macos-arm64 }
+          - { os: windows-latest, target: windows-x86_64, artifact: gps-windows-x86_64.exe }
+          - { os: ubuntu-latest, target: linux-x86_64, artifact: gps-linux-x86_64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install locked dependencies
+        run: uv sync --frozen --extra dev
 
       - name: Build onefile binary
         run: uv run pyinstaller --noconfirm --clean gps-faker.spec
+
+      - name: Smoke test binary
+        shell: bash
+        run: |
+          src="dist/gps"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then src="dist/gps.exe"; fi
+          "$src" version
+          "$src" doctor
 
       - name: Rename artifact
         shell: bash

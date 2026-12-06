@@ -63,6 +63,7 @@ def is_windows_only(entry):
 
 
 datas = [("config/gps.json", ".")]
+datas.extend(copy_metadata("gps-faker"))  # for importlib.metadata.version at runtime
 binaries = []
 hiddenimports = list(HIDDEN_IMPORTS)
 
