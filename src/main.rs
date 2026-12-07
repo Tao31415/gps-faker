@@ -19,7 +19,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-const VERSION: &str = "0.1.0";
+const VERSION: &str = "0.2.1";
 const BANNER: &str = r#" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗
 ██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
 ██║  ███╗██████╔╝███████╗    █████╗  ███████║█████╔╝ █████╗  ██████╔╝
@@ -139,7 +139,7 @@ fn parse_args() -> Result<Config, String> {
 
 fn print_help() {
     println!(
-        "gps-faker-rs {}\n\n用法: gps [info|loop|clear|doctor|version|update] [选项]\n\n\
+        "gps-faker {}\n\n用法: gps [info|loop|clear|doctor|version|update] [选项]\n\n\
          --lat N / --lng N      静态坐标\n\
          --gps-file PATH        动态坐标 JSON\n\
          --interval MS          间隔（默认 1000，最小 20）\n\
@@ -167,7 +167,7 @@ async fn get_provider(udid: Option<&str>) -> Result<Box<dyn IdeviceProvider>, St
             .find(|d| d.connection_type == Connection::Usb)
             .ok_or_else(|| "未找到通过 USB 连接的 iPhone".to_string())?
     };
-    Ok(Box::new(chosen.to_provider(addr, "gps-faker-rs")))
+    Ok(Box::new(chosen.to_provider(addr, "gps-faker")))
 }
 
 async fn plist_string(lockdown: &mut LockdownClient, key: &str) -> Option<String> {
@@ -416,7 +416,7 @@ fn update(config: &Config) -> Result<(), String> {
     };
     let binary_url = find_url(name).ok_or_else(|| format!("Release 缺少 {}", name))?;
     let sums_url = find_url("SHA256SUMS").ok_or_else(|| "Release 缺少 SHA256SUMS".to_string())?;
-    let temp = std::env::temp_dir().join("gps-faker-rs-update");
+    let temp = std::env::temp_dir().join("gps-faker-update");
     fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
     let binary_path = temp.join(name);
     let sums_path = temp.join("SHA256SUMS");
@@ -451,7 +451,7 @@ async fn main() {
 
     if !config.quiet && config.command != "version" && config.command != "doctor" {
         eprintln!("\n{}\n", BANNER);
-        log_info(&format!("gps-faker-rs {} | iOS 17+ only", VERSION), &config);
+        log_info(&format!("gps-faker {} | iOS 17+ only", VERSION), &config);
     }
 
     let result: Result<(), String> = match config.command.as_str() {
