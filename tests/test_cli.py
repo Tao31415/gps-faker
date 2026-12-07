@@ -14,8 +14,8 @@ class CliTests(unittest.TestCase):
         args = cli.parse_args([])
 
         self.assertEqual(args.command, "loop")
-        self.assertEqual(args.lat, 30.488936)
-        self.assertEqual(args.lng, 114.455634)
+        self.assertEqual(args.lat, 30.489749)
+        self.assertEqual(args.lng, 114.464684)
         self.assertEqual(args.interval, 1000)
         self.assertEqual(args.count, 0)
         self.assertIsNone(args.udid)
@@ -113,8 +113,8 @@ class CliTests(unittest.TestCase):
         bridge.assert_awaited_once()
         config = bridge.await_args.args[0]
         self.assertEqual(config["command"], "info")
-        self.assertEqual(config["latitude"], 30.488936)
-        self.assertEqual(config["longitude"], 114.455634)
+        self.assertEqual(config["latitude"], 30.489749)
+        self.assertEqual(config["longitude"], 114.464684)
 
 
 if __name__ == "__main__":

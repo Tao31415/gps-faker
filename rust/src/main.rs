@@ -46,8 +46,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             command: "loop".into(),
-            lat: 30.488936,
-            lng: 114.455634,
+            lat: 30.489749,
+            lng: 114.464684,
             interval: 1000,
             count: 0,
             udid: None,

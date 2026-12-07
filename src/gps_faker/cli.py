@@ -17,8 +17,8 @@ from gps_faker.runtime import (
 )
 
 
-DEFAULT_LATITUDE = 30.488936
-DEFAULT_LONGITUDE = 114.455634
+DEFAULT_LATITUDE = 30.489749
+DEFAULT_LONGITUDE = 114.464684
 
 COMMANDS = ["info", "loop", "clear", "doctor", "version", "update"]
 

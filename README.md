@@ -98,7 +98,7 @@ gps update --yes         # 下载并更新到最新版本（校验 SHA256）
 2. 在可执行文件同目录放 `gps.json`（仓库 `config/gps.json` 是示例；未放置时二进制内置同样的示例坐标）：
 
    ```json
-   {"lat": 30.605968, "lng": 114.253801}
+   {"lat": 30.489749, "lng": 114.464684}
    ```
 
 3. 运行：
@@ -147,7 +147,7 @@ gps update --yes         # 下载并更新到最新版本（校验 SHA256）
 ```json
 {"event": "info", "udid": "...", "name": "...", "ios": "...", "location_method": "..."}
 {"event": "ready", "gps_file": "gps.json", "interval_ms": 1000}
-{"event": "set", "iteration": 1, "latitude": 30.6059680001, "longitude": 114.2538010004}
+{"event": "set", "iteration": 1, "latitude": 30.4897490000, "longitude": 114.4646840000}
 {"event": "interrupted"}
 {"event": "cleared"}
 {"event": "gps_error", "error": "..."} / {"event": "error", "error": "..."}
