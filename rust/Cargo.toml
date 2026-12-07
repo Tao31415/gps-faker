@@ -1,0 +1,28 @@
+[package]
+name = "gps-faker-rs"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Minimal iOS 17+ GPS location simulator built on the idevice crate"
+
+[dependencies]
+idevice = { version = "0.1.68", default-features = false, features = [
+  "usbmuxd",
+  "core_device_proxy",
+  "rsd",
+  "dvt",
+  "location_simulation",
+  "tunnel_tcp_stack",
+  "amfi",
+  "rustcrypto",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "io-util", "net"] }
+serde_json = "1"
+rand = "0.9"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

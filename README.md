@@ -171,6 +171,12 @@ uv run pyinstaller --noconfirm --clean gps-faker.spec
 GitHub Actions 在 macos-14 / windows-latest / ubuntu-latest 上执行测试门禁与构建；推送 `v*` tag 后生成包含
 三个二进制与 `SHA256SUMS` 的草稿 Release，`install.sh` 与 `gps update` 从该 Release 取件。
 
+## Rust 最小实现
+
+`rust/` 目录包含一个基于开源 [`idevice`](https://github.com/jkcoxson/idevice) crate 的
+Rust 重写版本，仅支持 iOS 17+（不再支持 iOS 16 及以下）。macOS arm64 二进制约 **1.3 MB**，
+远小于 Python 版的约 29.5 MB。详见 `rust/README.md`。
+
 ## 项目结构
 
 ```

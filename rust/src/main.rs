@@ -1,0 +1,490 @@
+//! Minimal iOS 17+ GPS location simulator.
+//! This is a deliberate reimplementation of gps-faker using the open-source
+//! `idevice` crate. It supports only iOS 17+ (CoreDeviceProxy + RSD + DVT).
+
+use idevice::IdeviceService;
+use idevice::RsdService;
+use idevice::core_device_proxy::CoreDeviceProxy;
+use idevice::dvt::location_simulation::LocationSimulationClient;
+use idevice::dvt::remote_server::RemoteServerClient;
+use idevice::provider::IdeviceProvider;
+use idevice::rsd::RsdHandshake;
+use idevice::services::amfi::AmfiClient;
+use idevice::services::lockdown::LockdownClient;
+use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
+use rand::Rng;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+const VERSION: &str = "0.1.0";
+const BANNER: &str = r#" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗
+██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
+██║  ███╗██████╔╝███████╗    █████╗  ███████║█████╔╝ █████╗  ██████╔╝
+██║   ██║██╔═══╝ ╚════██║    ██╔══╝  ██╔══██║██╔═██╗ ██╔══╝  ██╔══██╗
+╚██████╔╝██║     ███████║    ██║     ██║  ██║██║  ██╗███████╗██║  ██║
+ ╚═════╝ ╚═╝     ╚══════╝    ╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝"#;
+
+#[derive(Debug, Clone)]
+struct Config {
+    command: String,
+    lat: f64,
+    lng: f64,
+    interval: u64,
+    count: u64,
+    udid: Option<String>,
+    gps_file: Option<String>,
+    quiet: bool,
+    verbose: bool,
+    check: bool,
+    yes: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            command: "loop".into(),
+            lat: 30.488936,
+            lng: 114.455634,
+            interval: 1000,
+            count: 0,
+            udid: None,
+            gps_file: None,
+            quiet: false,
+            verbose: false,
+            check: false,
+            yes: false,
+        }
+    }
+}
+
+fn emit(event: &str, fields: Value) {
+    let mut obj = json!({"event": event});
+    if let (Some(map), Some(extra)) = (obj.as_object_mut(), fields.as_object()) {
+        for (key, value) in extra {
+            map.insert(key.clone(), value.clone());
+        }
+    }
+    println!("{}", obj);
+}
+
+fn log_info(message: &str, config: &Config) {
+    if !config.quiet {
+        eprintln!("[INFO] {}", message);
+    }
+}
+
+fn log_error(message: &str) {
+    eprintln!("[ERROR] {}", message);
+}
+
+fn parse_args() -> Result<Config, String> {
+    let mut config = Config::default();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        match arg.as_str() {
+            "info" | "loop" | "clear" | "doctor" | "version" | "update" => {
+                config.command = arg.clone();
+            }
+            "--version" => {
+                config.command = "version".into();
+            }
+            "--lat" | "--lng" | "--interval" | "--count" | "--udid" | "--gps-file" => {
+                i += 1;
+                let value = args.get(i).ok_or_else(|| format!("{} 缺少参数", arg))?.clone();
+                match arg.as_str() {
+                    "--lat" => config.lat = value.parse().map_err(|_| "--lat 必须是数字")?,
+                    "--lng" => config.lng = value.parse().map_err(|_| "--lng 必须是数字")?,
+                    "--interval" => config.interval = value.parse().map_err(|_| "--interval 必须是整数")?,
+                    "--count" => config.count = value.parse().map_err(|_| "--count 必须是整数")?,
+                    "--udid" => config.udid = Some(value),
+                    "--gps-file" => config.gps_file = Some(value),
+                    _ => unreachable!(),
+                }
+            }
+            "--quiet" => config.quiet = true,
+            "--verbose" => config.verbose = true,
+            "--check" => config.check = true,
+            "--yes" => config.yes = true,
+            "--help" | "-h" => {
+                print_help();
+                std::process::exit(0);
+            }
+            other => return Err(format!("未知参数: {}", other)),
+        }
+        i += 1;
+    }
+
+    if !(-90.0..=90.0).contains(&config.lat) {
+        return Err("--lat 必须在 -90 到 90 之间".into());
+    }
+    if !(-180.0..=180.0).contains(&config.lng) {
+        return Err("--lng 必须在 -180 到 180 之间".into());
+    }
+    if config.interval < 20 {
+        return Err("--interval 必须至少为 20".into());
+    }
+    if config.gps_file.is_none() {
+        let candidate = Path::new("gps.json");
+        if candidate.exists() {
+            config.gps_file = Some("gps.json".into());
+        }
+    }
+    Ok(config)
+}
+
+fn print_help() {
+    println!(
+        "gps-faker-rs {}\n\n用法: gps [info|loop|clear|doctor|version|update] [选项]\n\n\
+         --lat N / --lng N      静态坐标\n\
+         --gps-file PATH        动态坐标 JSON\n\
+         --interval MS          间隔（默认 1000，最小 20）\n\
+         --count N              次数，0 无限\n\
+         --udid UDID            指定设备\n\
+         --quiet / --verbose    日志级别\n\
+         --check / --yes        update 选项",
+        VERSION
+    );
+}
+
+async fn get_provider(udid: Option<&str>) -> Result<Box<dyn IdeviceProvider>, String> {
+    let addr = UsbmuxdAddr::from_env_var().map_err(|e| format!("usbmuxd 地址解析失败: {:?}", e))?;
+    let socket = addr.to_socket().await.map_err(|e| format!("无法连接 usbmuxd: {:?}", e))?;
+    let mut mux = UsbmuxdConnection::new(socket, 1);
+    let devices = mux.get_devices().await.map_err(|e| format!("获取设备失败: {:?}", e))?;
+    let chosen = if let Some(udid) = udid {
+        devices
+            .iter()
+            .find(|d| d.udid == udid)
+            .ok_or_else(|| format!("未找到设备: {}", udid))?
+    } else {
+        devices
+            .iter()
+            .find(|d| d.connection_type == Connection::Usb)
+            .ok_or_else(|| "未找到通过 USB 连接的 iPhone".to_string())?
+    };
+    Ok(Box::new(chosen.to_provider(addr, "gps-faker-rs")))
+}
+
+async fn plist_string(lockdown: &mut LockdownClient, key: &str) -> Option<String> {
+    lockdown
+        .get_value(Some(key), None)
+        .await
+        .ok()
+        .and_then(|v| v.as_string().map(|s| s.to_string()))
+}
+
+async fn device_info(provider: &dyn IdeviceProvider, config: &Config) -> Result<(), String> {
+    let mut lockdown = LockdownClient::connect(provider)
+        .await
+        .map_err(|e| format!("lockdownd 连接失败: {:?}", e))?;
+    let udid = plist_string(&mut lockdown, "UniqueDeviceID").await.unwrap_or_default();
+    let name = plist_string(&mut lockdown, "DeviceName").await.unwrap_or_default();
+    let product_type = plist_string(&mut lockdown, "ProductType").await.unwrap_or_default();
+    let ios = plist_string(&mut lockdown, "ProductVersion").await.unwrap_or_default();
+    let build = plist_string(&mut lockdown, "ProductBuildVersion").await.unwrap_or_default();
+    let developer_mode = match AmfiClient::connect(provider).await {
+        Ok(mut client) => client.get_developer_mode_status().await.ok(),
+        Err(_) => None,
+    };
+    log_info(&format!("设备 {} | iOS {}", name, ios), config);
+    emit(
+        "info",
+        json!({
+            "udid": udid,
+            "name": name,
+            "product_type": product_type,
+            "ios": ios,
+            "build": build,
+            "developer_mode": developer_mode,
+            "location_method": "DVT LocationSimulation / userspace RSD",
+        }),
+    );
+    Ok(())
+}
+
+fn randomize(raw: &str) -> Result<f64, String> {
+    if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
+        return Err(format!("无效坐标: {}", raw));
+    }
+    let mut value = raw.to_string();
+    if let Some(dot) = value.find('.') {
+        let missing = 10usize.saturating_sub(value.len() - dot - 1);
+        if missing > 0 {
+            let mut rng = rand::rng();
+            for _ in 0..missing {
+                value.push(char::from(b'0' + rng.random_range(0..10)));
+            }
+        }
+    } else {
+        value.push('.');
+        let mut rng = rand::rng();
+        for _ in 0..10 {
+            value.push(char::from(b'0' + rng.random_range(0..10)));
+        }
+    }
+    value.parse::<f64>().map_err(|e| format!("坐标解析失败: {}", e))
+}
+
+fn read_gps_file(path: &str) -> Result<(f64, f64), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("读取 {} 失败: {}", path, e))?;
+    let data: Value = serde_json::from_str(&text).map_err(|e| format!("GPS 文件不是合法 JSON: {}", e))?;
+    let raw = |key: &str| -> Result<String, String> {
+        match data.get(key) {
+            Some(Value::String(s)) => Ok(s.clone()),
+            Some(Value::Number(n)) => Ok(n.to_string()),
+            _ => Err(format!("GPS 文件缺少 {}", key)),
+        }
+    };
+    let lat = randomize(&raw("lat")?)?;
+    let lng = randomize(&raw("lng")?)?;
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
+        return Err("坐标超出范围".into());
+    }
+    Ok((lat, lng))
+}
+
+async fn location_session(provider: &dyn IdeviceProvider, config: &Config) -> Result<(), String> {
+    let proxy = CoreDeviceProxy::connect(provider)
+        .await
+        .map_err(|e| format!("CoreDeviceProxy 连接失败: {:?}", e))?;
+    let rsd_port = proxy.tunnel_info().server_rsd_port;
+    let adapter = proxy
+        .create_software_tunnel()
+        .map_err(|e| format!("创建软件隧道失败: {:?}", e))?;
+    let mut adapter = adapter.to_async_handle();
+    let stream = adapter
+        .connect(rsd_port)
+        .await
+        .map_err(|e| format!("RSD 连接失败: {:?}", e))?;
+    let mut handshake = RsdHandshake::new(stream)
+        .await
+        .map_err(|e| format!("RSD 握手失败: {:?}", e))?;
+    let mut remote = RemoteServerClient::connect_rsd(&mut adapter, &mut handshake)
+        .await
+        .map_err(|e| format!("DVT 连接失败: {:?}", e))?;
+    remote.read_message(0).await.map_err(|e| format!("DVT 初始化失败: {:?}", e))?;
+    let mut client = LocationSimulationClient::new(&mut remote)
+        .await
+        .map_err(|e| format!("DVT 定位服务失败: {:?}", e))?;
+
+    log_info("已连接 iOS 17+ DVT 定位服务", config);
+
+    if config.command == "clear" {
+        client.clear().await.map_err(|e| format!("清除失败: {:?}", e))?;
+        emit("cleared", json!({}));
+        log_info("位置模拟已清除", config);
+        return Ok(());
+    }
+
+    let mut latitude = config.lat;
+    let mut longitude = config.lng;
+    log_info(
+        &format!(
+            "开始循环 | 间隔 {} ms | 次数 {}",
+            config.interval,
+            if config.count == 0 { "无限".to_string() } else { config.count.to_string() }
+        ),
+        config,
+    );
+    emit("ready", json!({"interval_ms": config.interval, "count": config.count}));
+
+    let mut iteration = 0u64;
+    loop {
+        if let Some(path) = &config.gps_file {
+            match read_gps_file(path) {
+                Ok((lat, lng)) => {
+                    latitude = lat;
+                    longitude = lng;
+                }
+                Err(error) => {
+                    emit("gps_error", json!({"error": error}));
+                    log_error(&error);
+                }
+            }
+        }
+        client
+            .set(latitude, longitude)
+            .await
+            .map_err(|e| format!("设置坐标失败: {:?}", e))?;
+        iteration += 1;
+        emit(
+            "set",
+            json!({"iteration": iteration, "latitude": latitude, "longitude": longitude}),
+        );
+        if config.verbose {
+            log_info(&format!("[{}] lat={:.10} lng={:.10}", iteration, latitude, longitude), config);
+        }
+        if config.count > 0 && iteration >= config.count {
+            break;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(config.interval)) => {}
+            _ = tokio::signal::ctrl_c() => {
+                emit("interrupted", json!({}));
+                log_info("收到退出信号，正在清理…", config);
+                break;
+            }
+        }
+    }
+
+    client.clear().await.map_err(|e| format!("清除失败: {:?}", e))?;
+    emit("cleared", json!({}));
+    log_info("位置模拟已清除", config);
+    Ok(())
+}
+
+fn asset_name() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "gps-macos-arm64",
+        "linux" => "gps-linux-x86_64",
+        "windows" => "gps-windows-x86_64.exe",
+        other => panic!("不支持的平台: {}", other),
+    }
+}
+
+fn curl(url: &str, output: Option<&str>) -> Result<String, String> {
+    let mut command = Command::new("curl");
+    command.arg("-fsSL").arg("--retry-all-errors").arg("--retry").arg("5").arg(url);
+    if let Some(path) = output {
+        command.arg("-o").arg(path);
+    }
+    let result = command.output().map_err(|e| format!("curl 启动失败: {}", e))?;
+    if !result.status.success() {
+        return Err(format!("curl 失败: {}", String::from_utf8_lossy(&result.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&result.stdout).to_string())
+}
+
+fn sha256(path: &str) -> Result<String, String> {
+    let program = if cfg!(windows) { "sha256sum" } else { "shasum" };
+    let mut command = Command::new(program);
+    if !cfg!(windows) {
+        command.arg("-a").arg("256");
+    }
+    let result = command.arg(path).output().map_err(|e| format!("校验工具启动失败: {}", e))?;
+    let text = String::from_utf8_lossy(&result.stdout);
+    text.split_whitespace()
+        .next()
+        .map(|s| s.to_string())
+        .ok_or_else(|| "无法计算 SHA256".to_string())
+}
+
+fn doctor(config: &Config) {
+    let os = std::env::consts::OS;
+    println!("[ OK ] 操作系统: {} {}", os, std::env::consts::ARCH);
+    println!("[ OK ] Rust 版本: {}", VERSION);
+    match UsbmuxdAddr::from_env_var() {
+        Ok(_) => println!("[ OK ] usbmuxd 地址配置正常"),
+        Err(e) => println!("[WARN] usbmuxd 地址配置异常: {:?}", e),
+    }
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        println!("[ OK ] 配置目录: {}", home);
+    }
+    log_info("doctor 完成", config);
+}
+
+fn version() {
+    println!("gps-faker-rs {}", VERSION);
+    println!("平台: {} ({})", std::env::consts::OS, std::env::consts::ARCH);
+    println!("实现: Rust / idevice crate，仅支持 iOS 17+");
+}
+
+fn update(config: &Config) -> Result<(), String> {
+    let body = curl("https://api.github.com/repos/Tao31415/gps-faker/releases/latest", None)?;
+    let release: Value = serde_json::from_str(&body).map_err(|e| format!("解析 Release 失败: {}", e))?;
+    let tag = release
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Release 缺少 tag_name".to_string())?;
+    println!("最新版本: {}", tag);
+    if config.check {
+        return Ok(());
+    }
+    let name = asset_name();
+    let find_url = |wanted: &str| -> Option<String> {
+        release
+            .get("assets")?
+            .as_array()?
+            .iter()
+            .find(|a| a.get("name").and_then(Value::as_str) == Some(wanted))
+            .and_then(|a| a.get("browser_download_url").and_then(Value::as_str).map(str::to_string))
+    };
+    let binary_url = find_url(name).ok_or_else(|| format!("Release 缺少 {}", name))?;
+    let sums_url = find_url("SHA256SUMS").ok_or_else(|| "Release 缺少 SHA256SUMS".to_string())?;
+    let temp = std::env::temp_dir().join("gps-faker-rs-update");
+    fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
+    let binary_path = temp.join(name);
+    let sums_path = temp.join("SHA256SUMS");
+    curl(&binary_url, Some(binary_path.to_str().unwrap()))?;
+    curl(&sums_url, Some(sums_path.to_str().unwrap()))?;
+    let sums = fs::read_to_string(&sums_path).map_err(|e| e.to_string())?;
+    let expected = sums
+        .lines()
+        .find(|line| line.ends_with(name) || line.ends_with(&format!("*{}", name)))
+        .and_then(|line| line.split_whitespace().next())
+        .ok_or_else(|| "SHA256SUMS 缺少目标文件".to_string())?;
+    let actual = sha256(binary_path.to_str().unwrap())?;
+    if expected != actual {
+        return Err(format!("SHA256 校验失败: 期望 {}, 实际 {}", expected, actual));
+    }
+    let current = std::env::current_exe().map_err(|e| e.to_string())?;
+    let staged = current.with_extension("new");
+    fs::copy(&binary_path, &staged).map_err(|e| e.to_string())?;
+    println!("已下载到 {:?}，请替换当前可执行文件", staged);
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() {
+    let config = match parse_args() {
+        Ok(config) => config,
+        Err(error) => {
+            log_error(&error);
+            std::process::exit(2);
+        }
+    };
+
+    if !config.quiet && config.command != "version" && config.command != "doctor" {
+        eprintln!("\n{}\n", BANNER);
+        log_info(&format!("gps-faker-rs {} | iOS 17+ only", VERSION), &config);
+    }
+
+    let result: Result<(), String> = match config.command.as_str() {
+        "version" => {
+            version();
+            Ok(())
+        }
+        "doctor" => {
+            doctor(&config);
+            Ok(())
+        }
+        "update" => update(&config),
+        "info" | "loop" | "clear" => {
+            let provider = match get_provider(config.udid.as_deref()).await {
+                Ok(provider) => provider,
+                Err(error) => {
+                    emit("error", json!({"error": error}));
+                    log_error(&error);
+                    std::process::exit(1);
+                }
+            };
+            if config.command == "info" {
+                device_info(&*provider, &config).await
+            } else {
+                location_session(&*provider, &config).await
+            }
+        }
+        _ => unreachable!(),
+    };
+
+    if let Err(error) = result {
+        emit("error", json!({"error": error}));
+        log_error(&error);
+        std::process::exit(1);
+    }
+}
