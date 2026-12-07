@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Install / uninstall the gps-faker binary from the latest GitHub Release.
+# Install / uninstall the Rust gps-faker binary from the latest GitHub Release.
 #
 # Usage:
 #   ./install.sh                 # install (or reinstall) latest release
 #   ./install.sh uninstall       # remove the installed binary
 #   ./install.sh help            # show this help
 #
-# Private repositories require a token with read access to releases:
+# The repository is public. GITHUB_TOKEN is optional and only raises the
+# GitHub API rate limit:
 #   GITHUB_TOKEN=ghp_xxx ./install.sh
 #
 # Environment:

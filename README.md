@@ -1,15 +1,16 @@
 # gps-faker
 
-> A cross-platform CLI that simulates an iPhone's GPS location over USB, with graceful
-> shutdown, readable logs, a `doctor` environment check and self-update. 中文说明见下方。
+> Minimal Rust CLI that simulates an iPhone's GPS location over USB on **iOS 17+**.
+> 中文说明见下方。
 
-通过 USB 连接 iPhone，循环写入动态 GPS 坐标。基于
-[`pymobiledevice3`](https://github.com/doronz88/pymobiledevice3) 的 DVT 接口：
+通过 USB 连接 iPhone，循环写入动态 GPS 坐标。本分支是**纯 Rust 实现**，基于开源
+[`idevice`](https://github.com/jkcoxson/idevice) crate（MIT），只支持 iOS 17+：
+`CoreDeviceProxy` → 软件隧道 → RSD → DVT `LocationSimulation`。
 
-- **iOS 17+**：userspace RSD + `LocationSimulation`
-- **iOS 16 及更早**：`com.apple.dt.simulatelocation`，通常需要先挂载匹配版本的 DeveloperDiskImage
+macOS arm64 二进制约 **1.3 MB**（旧 Python/PyInstaller 版本约 29.5 MB）。
+需要 iOS 16 及以下支持时，请使用 [`python-branch`](https://github.com/Tao31415/gps-faker/tree/python-branch)。
 
-程序输出的 **JSON 事件在 stdout**（供其他程序读取），**可读日志在 stderr**，两者互不干扰。
+JSON 事件输出到 stdout，可读日志输出到 stderr，互不干扰。
 
 ## 前置条件（重要）
 
@@ -17,10 +18,10 @@
 
 | 条件 | 说明 |
 | --- | --- |
-| iOS 版本 | 支持 iOS 16 及以上。iOS 17+ 推荐；iOS 16 及以下需先挂载对应 iOS 版本的 DeveloperDiskImage |
-| 开发者模式 | iOS 16 起必须开启：「设置 → 隐私与安全性 → 开发者模式」，开启后需重启设备 |
-| USB 连接 | 使用数据线（非纯充电线），首次连接时点「信任此电脑」并输入锁屏密码 |
-| 设备状态 | 使用时保持解锁；不要断开 USB；每次运行结束会自动清除模拟位置 |
+| iOS 版本 | **仅 iOS 17+**；iOS 16 及以下不支持（请用 python-branch） |
+| 开发者模式 | 必须开启：「设置 → 隐私与安全性 → 开发者模式」，开启后需重启设备 |
+| USB 连接 | 使用数据线（非纯充电线），首次连接点「信任此电脑」并输入锁屏密码 |
+| 设备状态 | 使用时保持解锁；不要断开 USB；退出时会自动清除模拟位置 |
 
 ### macOS
 
@@ -36,8 +37,8 @@
 ### Windows
 
 - Windows 10/11 x86_64。
-- **必须安装 iTunes**（或单独安装 Apple Mobile Device Support），否则缺少 `usbmuxd` / Apple Mobile Device Service，无法识别 iPhone。
-- iOS 17+ 的 userspace tunnel 需要 **WinTun 驱动**；部分环境需要以管理员身份运行。
+- **必须安装 iTunes**（或单独安装 Apple Mobile Device Support），否则缺少 Apple Mobile Device Service，无法识别 iPhone。
+- iOS 17+ 隧道在部分环境需要 **WinTun 驱动**以及管理员权限。
 - 若防火墙提示，请允许程序访问网络与 USB 设备。
 
 ### Linux
@@ -51,7 +52,7 @@
   ```
 
 - 当前用户需在 `plugdev`（或 `dialout`）组；部分系统需要 udev 规则才能非 root 访问 iPhone。
-- 运行 `gps doctor` 可逐项确认上述条件是否满足。
+- 运行 `gps doctor` 可确认系统、usbmuxd 地址与配置目录。
 
 ## 安装与卸载
 
@@ -80,22 +81,19 @@ curl -fsSL https://raw.githubusercontent.com/Tao31415/gps-faker/main/install.sh 
 
 ## 版本 / 环境检查 / 更新
 
-这三个命令由二进制自身提供，无需联网安装额外工具：
+这三个命令由二进制自身提供：
 
 ```bash
-gps version              # 版本、平台、Python 运行时、可执行文件位置
-gps doctor               # 逐项检查 OS / Python / usbmuxd / USB 设备 / 配置目录
+gps version              # 版本、平台、实现说明
+gps doctor               # 检查 OS / usbmuxd 地址 / 配置目录
 gps update --check       # 只检查是否有新版本
-gps update --yes         # 下载并更新到最新版本（校验 SHA256）
+gps update --yes         # 下载新版本到临时目录（校验 SHA256）并提示替换
 ```
-
-`update` 会校验 `SHA256SUMS`；在 Windows 上因无法覆盖正在运行的 exe，会下载为 `gps.exe.new` 并提示手动替换。
-公开仓库无需 token；可选设置 `GITHUB_TOKEN` 以提高 API 速率限制。
 
 ## 快速开始
 
 1. 用 USB 连接 iPhone，点「信任此电脑」，并开启开发者模式。
-2. 在可执行文件同目录放 `gps.json`（仓库 `config/gps.json` 是示例；未放置时二进制内置同样的示例坐标）：
+2. 在可执行文件同目录放 `gps.json`（仓库 `config/gps.json` 是示例）：
 
    ```json
    {"lat": 30.489749, "lng": 114.464684}
@@ -114,10 +112,9 @@ gps update --yes         # 下载并更新到最新版本（校验 SHA256）
 
 ### 优雅退出与日志
 
-- 按 **Ctrl+C** 或发送 **SIGTERM** 会停止循环、清除模拟位置、输出 `interrupted` 与 `cleared` 事件后退出。
-- 启动时会在 stderr 打印 ASCII banner 以及版本、平台、命令、间隔、坐标来源与退出提示。
+- 按 **Ctrl+C** 会停止循环、清除模拟位置、输出 `interrupted` 与 `cleared` 事件后退出。
+- 启动时会在 stderr 打印 ASCII banner 与启动提示。
 - `--quiet` 只保留 stdout 的 JSON 事件；`--verbose` 输出每次设置坐标的调试日志。
-- 设置 `NO_COLOR=1` 可关闭彩色日志。
 
 ## 下载现有二进制
 
@@ -134,19 +131,19 @@ gps update --yes         # 下载并更新到最新版本（校验 SHA256）
 | `info` / `loop` / `clear` | 设备信息 / 循环模拟 / 清除模拟（默认 `loop`） |
 | `doctor` / `version` / `update` | 环境检查 / 版本信息 / 在线更新 |
 | `--version` | 打印版本并退出 |
-| `--gps-file PATH` | 动态坐标 JSON；不指定时按「可执行文件同目录 → 内置示例 → 静态坐标」回退 |
-| `--lat` / `--lng` | 静态坐标（显式指定后不再读取 `gps.json`） |
+| `--gps-file PATH` | 动态坐标 JSON；不指定时读取当前目录 `gps.json`，再回退到静态坐标 |
+| `--lat` / `--lng` | 静态坐标（默认 `30.489749, 114.464684`） |
 | `--interval MS` | 循环间隔，默认 1000，最小 20 |
 | `--count N` | 设置次数，0 表示无限循环 |
 | `--udid UDID` | 指定设备，默认第一台 USB iPhone |
 | `--quiet` / `--verbose` | 静默可读日志 / 输出调试日志 |
-| `--check` / `--yes` | 配合 `update`：仅检查 / 不询问直接更新 |
+| `--check` / `--yes` | 配合 `update`：仅检查 / 不询问直接下载 |
 
 ## JSON 事件（stdout）
 
 ```json
 {"event": "info", "udid": "...", "name": "...", "ios": "...", "location_method": "..."}
-{"event": "ready", "gps_file": "gps.json", "interval_ms": 1000}
+{"event": "ready", "interval_ms": 1000, "count": 0}
 {"event": "set", "iteration": 1, "latitude": 30.4897490000, "longitude": 114.4646840000}
 {"event": "interrupted"}
 {"event": "cleared"}
@@ -155,43 +152,39 @@ gps update --yes         # 下载并更新到最新版本（校验 SHA256）
 
 ## 从源码构建
 
-本项目**要求使用 [uv](https://docs.astral.sh/uv/)** 作为本地 Python 工具，版本由 `.python-version`
-固定为 3.12。依赖真相源是 `pyproject.toml`，解析结果锁定在 `uv.lock`。
+本项目使用 Rust / Cargo，`Cargo.lock` 锁定全部依赖。
 
 ```bash
 git clone https://github.com/Tao31415/gps-faker.git
 cd gps-faker
-uv sync --frozen --extra dev
-uv run pytest
-uv run gps --help
-uv run pyinstaller --noconfirm --clean gps-faker.spec
-./dist/gps doctor
+cargo build --release
+./target/release/gps doctor
 ```
 
-GitHub Actions 在 macos-14 / windows-latest / ubuntu-latest 上执行测试门禁与构建；推送 `v*` tag 后生成包含
-三个二进制与 `SHA256SUMS` 的草稿 Release，`install.sh` 与 `gps update` 从该 Release 取件。
+原生交叉目标（在对应 runner 上直接构建）：
 
-## Rust 最小实现
+```bash
+cargo build --release --target aarch64-apple-darwin
+cargo build --release --target x86_64-pc-windows-msvc
+cargo build --release --target x86_64-unknown-linux-gnu
+```
 
-`rust/` 目录包含一个基于开源 [`idevice`](https://github.com/jkcoxson/idevice) crate 的
-Rust 重写版本，仅支持 iOS 17+（不再支持 iOS 16 及以下）。macOS arm64 二进制约 **1.3 MB**，
-远小于 Python 版的约 29.5 MB。详见 `rust/README.md`。
+GitHub Actions 先在 macos-15 / windows-latest / ubuntu-latest 三平台运行 `cargo test`，
+全部通过后才构建三个二进制并上传；推送 `v*` tag 后生成包含三个二进制与 `SHA256SUMS` 的草稿 Release。
 
 ## 项目结构
 
 ```
-src/gps_faker/    # 应用源码（cli、location_bridge、runtime）
-tests/            # unittest 测试，设备依赖 fake 集中在 conftest.py
-config/gps.json   # 随二进制打包的默认坐标
-gps-faker.spec    # PyInstaller onefile 配置
-install.sh        # Release 二进制安装/卸载脚本
-.github/workflows # 三平台构建与发布 workflow
+src/main.rs          # 全部实现（单文件）
+Cargo.toml / Cargo.lock
+config/gps.json      # 默认坐标示例
+install.sh           # Release 二进制安装/卸载脚本
+.github/workflows    # 三平台测试、构建、发布
 ```
 
 ## 许可证
 
-本项目采用 **GPL-3.0-or-later**。分发的一文件二进制内打包了同为 GPL-3.0-or-later 的
-`pymobiledevice3` 及其依赖；源码获取方式见 `LICENSE`。
+本项目采用 **GPL-3.0-or-later**，详见 `LICENSE`。运行时依赖 `idevice`（MIT）等开源库。
 
 ## 免责声明
 

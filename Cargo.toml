@@ -1,9 +1,13 @@
 [package]
-name = "gps-faker-rs"
+name = "gps-faker"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Minimal iOS 17+ GPS location simulator built on the idevice crate"
+
+[[bin]]
+name = "gps"
+path = "src/main.rs"
 
 [dependencies]
 idevice = { version = "0.1.68", default-features = false, features = [

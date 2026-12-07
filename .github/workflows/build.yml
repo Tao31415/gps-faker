@@ -10,9 +10,6 @@ on:
 permissions:
   contents: read
 
-env:
-  PYTHON_VERSION: '3.12'
-
 jobs:
   test:
     name: Test ${{ matrix.target }}
@@ -26,17 +23,9 @@ jobs:
           - { os: ubuntu-latest, target: linux-x86_64 }
     steps:
       - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install locked dependencies
-        run: uv sync --frozen --extra dev
-
+      - uses: dtolnay/rust-toolchain@stable
       - name: Run tests
-        run: uv run pytest
+        run: cargo test --all-targets
 
   build:
     name: Build ${{ matrix.target }}
@@ -46,41 +35,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, target: macos-arm64, artifact: gps-macos-arm64 }
-          - { os: windows-latest, target: windows-x86_64, artifact: gps-windows-x86_64.exe }
-          - { os: ubuntu-latest, target: linux-x86_64, artifact: gps-linux-x86_64 }
+          - { os: macos-15, target: aarch64-apple-darwin, label: macos-arm64, artifact: gps-macos-arm64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, label: windows-x86_64, artifact: gps-windows-x86_64.exe }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, label: linux-x86_64, artifact: gps-linux-x86_64 }
     steps:
       - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          enable-cache: true
-          python-version: ${{ env.PYTHON_VERSION }}
+          targets: ${{ matrix.target }}
 
-      - name: Install locked dependencies
-        run: uv sync --frozen --extra dev
-
-      - name: Build onefile binary
-        run: uv run pyinstaller --noconfirm --clean gps-faker.spec
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
 
       - name: Smoke test binary
         shell: bash
         run: |
-          src="dist/gps"
-          if [[ "${{ runner.os }}" == "Windows" ]]; then src="dist/gps.exe"; fi
+          src="target/${{ matrix.target }}/release/gps"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then src="target/${{ matrix.target }}/release/gps.exe"; fi
           "$src" version
           "$src" doctor
 
       - name: Rename artifact
         shell: bash
         run: |
-          src="dist/gps"
-          if [[ "${{ runner.os }}" == "Windows" ]]; then src="dist/gps.exe"; fi
+          src="target/${{ matrix.target }}/release/gps"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then src="target/${{ matrix.target }}/release/gps.exe"; fi
+          mkdir -p dist
           mv "$src" "dist/${{ matrix.artifact }}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gps-${{ matrix.target }}
+          name: gps-${{ matrix.label }}
           path: dist/${{ matrix.artifact }}
           if-no-files-found: error
 
@@ -96,10 +81,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-
       - name: Generate checksums
         run: cd dist && sha256sum gps-* > SHA256SUMS
-
       - uses: softprops/action-gh-release@v2
         with:
           draft: true

@@ -389,7 +389,7 @@ fn doctor(config: &Config) {
 }
 
 fn version() {
-    println!("gps-faker-rs {}", VERSION);
+    println!("gps-faker {}", VERSION);
     println!("平台: {} ({})", std::env::consts::OS, std::env::consts::ARCH);
     println!("实现: Rust / idevice crate，仅支持 iOS 17+");
 }
@@ -486,5 +486,35 @@ async fn main() {
         emit("error", json!({"error": error}));
         log_error(&error);
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn randomize_pads_to_ten_decimals() {
+        let value = randomize("30.489749").expect("valid coordinate");
+        assert!((value - 30.489749).abs() < 0.0001);
+    }
+
+    #[test]
+    fn randomize_handles_integer_input() {
+        let value = randomize("114").expect("valid coordinate");
+        assert!((value - 114.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn randomize_rejects_invalid_input() {
+        assert!(randomize("abc").is_err());
+        assert!(randomize("").is_err());
+    }
+
+    #[test]
+    fn default_coordinates_match_expected_value() {
+        let config = Config::default();
+        assert!((config.lat - 30.489749).abs() < 1e-9);
+        assert!((config.lng - 114.464684).abs() < 1e-9);
     }
 }

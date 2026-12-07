@@ -533,7 +533,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gps-faker-rs"
+name = "gps-faker"
 version = "0.1.0"
 dependencies = [
  "idevice",
