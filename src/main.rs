@@ -19,7 +19,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-const VERSION: &str = "0.2.1";
+#[cfg(all(feature = "embedded-usbmux", any(windows, target_os = "linux")))]
+mod embedded_usbmux;
+
+const VERSION: &str = "0.3.0";
 const BANNER: &str = r#" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗
 ██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
 ██║  ███╗██████╔╝███████╗    █████╗  ███████║█████╔╝ █████╗  ██████╔╝
@@ -152,6 +155,13 @@ fn print_help() {
 }
 
 async fn get_provider(udid: Option<&str>) -> Result<Box<dyn IdeviceProvider>, String> {
+    #[cfg(all(feature = "embedded-usbmux", any(windows, target_os = "linux")))]
+    let addr = if std::env::var_os("USBMUXD_SOCKET_ADDRESS").is_some() {
+        UsbmuxdAddr::from_env_var().map_err(|e| format!("usbmuxd 地址解析失败: {:?}", e))?
+    } else {
+        embedded_usbmux::start().await?
+    };
+    #[cfg(not(all(feature = "embedded-usbmux", any(windows, target_os = "linux"))))]
     let addr = UsbmuxdAddr::from_env_var().map_err(|e| format!("usbmuxd 地址解析失败: {:?}", e))?;
     let socket = addr.to_socket().await.map_err(|e| format!("无法连接 usbmuxd: {:?}", e))?;
     let mut mux = UsbmuxdConnection::new(socket, 1);
@@ -377,6 +387,8 @@ fn sha256(path: &str) -> Result<String, String> {
 fn doctor(config: &Config) {
     let os = std::env::consts::OS;
     println!("[ OK ] 操作系统: {} {}", os, std::env::consts::ARCH);
+    #[cfg(all(feature = "embedded-usbmux", any(windows, target_os = "linux")))]
+    println!("[ OK ] usbmux 后端: {}", embedded_usbmux::describe());
     println!("[ OK ] Rust 版本: {}", VERSION);
     match UsbmuxdAddr::from_env_var() {
         Ok(_) => println!("[ OK ] usbmuxd 地址配置正常"),
@@ -441,6 +453,11 @@ fn update(config: &Config) -> Result<(), String> {
 
 #[tokio::main]
 async fn main() {
+    #[cfg(all(feature = "embedded-usbmux", any(windows, target_os = "linux")))]
+    if std::env::var_os("RUST_LOG").is_some() {
+        let _ = env_logger::try_init();
+    }
+
     let config = match parse_args() {
         Ok(config) => config,
         Err(error) => {

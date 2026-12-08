@@ -37,22 +37,56 @@ JSON 事件输出到 stdout，可读日志输出到 stderr，互不干扰。
 ### Windows
 
 - Windows 10/11 x86_64。
-- **必须安装 iTunes**（或单独安装 Apple Mobile Device Support），否则缺少 Apple Mobile Device Service，无法识别 iPhone。
+- 发布版默认启用 `embedded-usbmux`：二进制内置 netmuxd（Apple 驱动后端），在私有回环端口提供 usbmux 服务，**无需另外安装 usbmuxd，也不依赖 Apple Mobile Device Service 运行**。
+- 仍需安装 **Apple Mobile Device Support**（iTunes / Apple Devices 附带的设备驱动），但不要求 iTunes 应用或 AMDS 服务。
+- 设置 `USBMUXD_SOCKET_ADDRESS` 可覆盖内置端点，改用外部 usbmuxd / AMDS。
 - iOS 17+ 隧道在部分环境需要 **WinTun 驱动**以及管理员权限。
 - 若防火墙提示，请允许程序访问网络与 USB 设备。
+
+#### Windows 纯净环境准备
+
+运行发行版 `gps-windows-x86_64.exe` 只需要 Apple 的 iPhone USB 驱动；**不需要 iTunes 应用、不需要单独装 usbmuxd、运行时也不需要管理员权限**（安装驱动时会有一次 UAC 提权）。任选其一：
+
+```powershell
+# 方案 A：只装驱动（最小依赖）
+winget install --id Apple.AppleMobileDeviceSupport -e --accept-source-agreements --accept-package-agreements
+
+# 方案 B：Microsoft Store 的「Apple Devices」App（首次连接手机时自动装驱动）
+winget install --id 9NP83LWLPZ9K --source msstore --accept-source-agreements --accept-package-agreements
+# 或直接打开商店页面：start ms-windows-store://pdp/?productid=9NP83LWLPZ9K
+```
+
+安装后插上 iPhone、解锁并点「信任此电脑」，开启开发者模式，然后运行 `gps info` 验证。
+
+若要从源码构建，额外安装 Rust 与 Git：
+
+```powershell
+winget install --id Rustlang.Rustup -e --accept-source-agreements --accept-package-agreements
+winget install --id Git.Git -e --accept-source-agreements --accept-package-agreements
+```
 
 ### Linux
 
 - x86_64 发行版。
-- **必须先安装并启动 `usbmuxd`**，例如 Debian/Ubuntu：
+- 发布版默认启用 `embedded-usbmux`：二进制内置 netmuxd（nusb 后端），在私有 Unix socket 提供 usbmux 服务，**无需系统 `usbmuxd`**。
+- 当前用户需有 USB 设备访问权限（`plugdev` 组或相应 udev 规则）；首次连接仍要在 iPhone 上点「信任此电脑」并输入锁屏密码。
+- 设置 `USBMUXD_SOCKET_ADDRESS` 可覆盖内置端点，改用系统 usbmuxd。
+- `GPS_USB_WAIT_MS` 可调整等待设备授权的时间（默认 10000）；`RUST_LOG=info|debug` 可打开内置 usbmux 的日志。
+- 运行 `gps doctor` 可确认系统、usbmux 后端与配置目录。
 
-  ```bash
-  sudo apt install usbmuxd
-  sudo systemctl enable --now usbmuxd
-  ```
+#### WSL2
 
-- 当前用户需在 `plugdev`（或 `dialout`）组；部分系统需要 udev 规则才能非 root 访问 iPhone。
-- 运行 `gps doctor` 可确认系统、usbmuxd 地址与配置目录。
+WSL2 默认看不到 USB 设备，需要 Windows 侧安装 `usbipd-win` 并把 iPhone 附加到 WSL：
+
+```powershell
+winget install --id dorssel.usbipd-win -e --accept-source-agreements --accept-package-agreements
+# 管理员 PowerShell：
+& 'C:\Program Files\usbipd-win\usbipd.exe' list
+& 'C:\Program Files\usbipd-win\usbipd.exe' bind --busid <BUSID>
+& 'C:\Program Files\usbipd-win\usbipd.exe' attach --wsl --busid <BUSID>
+```
+
+测试完可用 `usbipd detach --busid <BUSID>` 把设备还给 Windows。若 WSL 用户无 USB 权限，可先用 `wsl -u root` 运行 `gps`。
 
 ## 安装与卸载
 
@@ -161,12 +195,19 @@ cargo build --release
 ./target/release/gps doctor
 ```
 
+`embedded-usbmux` feature 内置 usbmux 服务（Windows 为 netmuxd Apple 驱动后端 + 私有 TCP 端口，
+Linux 为 nusb 后端 + 私有 Unix socket），源码构建默认关闭，CI 与 Release 二进制在 Windows/Linux 上启用：
+
+```bash
+cargo build --release --features embedded-usbmux   # Windows / Linux
+```
+
 原生交叉目标（在对应 runner 上直接构建）：
 
 ```bash
 cargo build --release --target aarch64-apple-darwin
-cargo build --release --target x86_64-pc-windows-msvc
-cargo build --release --target x86_64-unknown-linux-gnu
+cargo build --release --target x86_64-pc-windows-msvc --features embedded-usbmux
+cargo build --release --target x86_64-unknown-linux-gnu --features embedded-usbmux
 ```
 
 GitHub Actions 先在 macos-15 / windows-latest / ubuntu-latest 三平台运行 `cargo test`，
@@ -175,16 +216,20 @@ GitHub Actions 先在 macos-15 / windows-latest / ubuntu-latest 三平台运行 
 ## 项目结构
 
 ```
-src/main.rs          # 全部实现（单文件）
+src/main.rs              # CLI、设备连接与定位会话
+src/embedded_usbmux.rs   # 内置 usbmux（Windows/Linux，feature 开关）
+vendor/netmuxd/          # 内置 usbmux 依赖（LGPL-2.1-only，仅 Windows/Linux 编译）
 Cargo.toml / Cargo.lock
-config/gps.json      # 默认坐标示例
-install.sh           # Release 二进制安装/卸载脚本
-.github/workflows    # 三平台测试、构建、发布
+config/gps.json          # 默认坐标示例
+install.sh               # Release 二进制安装/卸载脚本
+.github/workflows        # 三平台测试、构建、发布
 ```
 
 ## 许可证
 
-本项目采用 **GPL-3.0-or-later**，详见 `LICENSE`。运行时依赖 `idevice`（MIT）等开源库。
+本项目采用 **GPL-3.0-or-later**，详见 `LICENSE`。运行时依赖 `idevice`（MIT）等开源库；
+内置 usbmux 功能的 `vendor/netmuxd` 为 **LGPL-2.1-only**，其许可证全文随源码附在 `vendor/netmuxd/LICENSE`。
+该项目只在 Windows/Linux 构建且仅静态链接进本二进制，macOS 构建不包含它。
 
 ## 免责声明
 

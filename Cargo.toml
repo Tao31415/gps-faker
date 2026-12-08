@@ -1,6 +1,6 @@
 [package]
 name = "gps-faker"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Minimal iOS 17+ GPS location simulator built on the idevice crate"
@@ -23,6 +23,16 @@ idevice = { version = "0.1.68", default-features = false, features = [
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "io-util", "net"] }
 serde_json = "1"
 rand = "0.9"
+
+# Embedded usbmux server for Windows and Linux. macOS keeps using its system
+# usbmuxd and does not compile or link any of this code.
+[features]
+default = []
+embedded-usbmux = ["dep:netmuxd", "dep:env_logger"]
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+netmuxd = { path = "vendor/netmuxd", default-features = false, features = ["embed"], optional = true }
+env_logger = { version = "0.11", optional = true }
 
 [profile.release]
 opt-level = "z"
