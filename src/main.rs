@@ -22,7 +22,7 @@ use std::time::Duration;
 #[cfg(all(feature = "embedded-usbmux", any(windows, target_os = "linux")))]
 mod embedded_usbmux;
 
-const VERSION: &str = "0.3.0";
+const VERSION: &str = "0.3.1";
 const REPO: &str = "Tao31415/gps-faker";
 const BANNER: &str = r#" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗
 ██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
