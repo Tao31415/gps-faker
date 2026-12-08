@@ -37,9 +37,33 @@ JSON 事件输出到 stdout，可读日志输出到 stderr，互不干扰。
 ### Windows
 
 - Windows 10/11 x86_64。
-- **必须安装 iTunes**（或单独安装 Apple Mobile Device Support），否则缺少 Apple Mobile Device Service，无法识别 iPhone。
+- 发布版默认启用 `embedded-usbmux`：二进制内置 netmuxd（Apple 驱动后端），在私有回环端口提供 usbmux 服务，**无需另外安装 usbmuxd，也不依赖 Apple Mobile Device Service 运行**。
+- 仍需安装 **Apple Mobile Device Support**（iTunes / Apple Devices 附带的设备驱动），但不要求 iTunes 应用或 AMDS 服务。
+- 设置 `USBMUXD_SOCKET_ADDRESS` 可覆盖内置端点，改用外部 usbmuxd / AMDS。
 - iOS 17+ 隧道在部分环境需要 **WinTun 驱动**以及管理员权限。
 - 若防火墙提示，请允许程序访问网络与 USB 设备。
+
+#### Windows 纯净环境准备
+
+运行发行版 `gps-windows-x86_64.exe` 只需要 Apple 的 iPhone USB 驱动；**不需要 iTunes 应用、不需要单独装 usbmuxd、运行时也不需要管理员权限**（安装驱动时会有一次 UAC 提权）。任选其一：
+
+```powershell
+# 方案 A：只装驱动（最小依赖）
+winget install --id Apple.AppleMobileDeviceSupport -e --accept-source-agreements --accept-package-agreements
+
+# 方案 B：Microsoft Store 的「Apple Devices」App（首次连接手机时自动装驱动）
+winget install --id 9NP83LWLPZ9K --source msstore --accept-source-agreements --accept-package-agreements
+# 或直接打开商店页面：start ms-windows-store://pdp/?productid=9NP83LWLPZ9K
+```
+
+安装后插上 iPhone、解锁并点「信任此电脑」，开启开发者模式，然后运行 `gps info` 验证。
+
+若要从源码构建，额外安装 Rust 与 Git：
+
+```powershell
+winget install --id Rustlang.Rustup -e --accept-source-agreements --accept-package-agreements
+winget install --id Git.Git -e --accept-source-agreements --accept-package-agreements
+```
 
 ### Linux
 

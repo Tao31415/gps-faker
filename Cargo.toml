@@ -24,6 +24,15 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "tim
 serde_json = "1"
 rand = "0.9"
 
+# Windows-only embedded usbmux server. macOS/Linux keep using the system
+# usbmuxd and do not compile or link any of this code.
+[features]
+default = []
+embedded-usbmux = ["dep:netmuxd"]
+
+[target.'cfg(windows)'.dependencies]
+netmuxd = { path = "vendor/netmuxd", default-features = false, features = ["embed"], optional = true }
+
 [profile.release]
 opt-level = "z"
 lto = true
