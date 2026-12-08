@@ -60,7 +60,6 @@ mdns-sd = "0.21.7"
 # Local path until the idevice release carrying `usbmuxd::server` and the
 # `mdns` matcher lands; switch back to a published version before publishing.
 idevice = { version = "0.1.64", default-features = false, features = [
-  "aws-lc",
   "usbmuxd",
   "heartbeat",
   "pair",

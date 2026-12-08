@@ -271,7 +271,7 @@ async fn run_daemon_with_config(config: NetmuxdConfig) {
             .expect("Unable to set socket file permissions");
         let _ = UNIX_SOCKET_PATH.set(socket_path.clone());
 
-        println!("Listening on {socket_path}");
+        log::info!("Listening on {socket_path}");
 
         tokio::spawn(async move {
             wait_for_shutdown_signal().await;

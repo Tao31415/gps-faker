@@ -68,15 +68,25 @@ winget install --id Git.Git -e --accept-source-agreements --accept-package-agree
 ### Linux
 
 - x86_64 发行版。
-- **必须先安装并启动 `usbmuxd`**，例如 Debian/Ubuntu：
+- 发布版默认启用 `embedded-usbmux`：二进制内置 netmuxd（nusb 后端），在私有 Unix socket 提供 usbmux 服务，**无需系统 `usbmuxd`**。
+- 当前用户需有 USB 设备访问权限（`plugdev` 组或相应 udev 规则）；首次连接仍要在 iPhone 上点「信任此电脑」并输入锁屏密码。
+- 设置 `USBMUXD_SOCKET_ADDRESS` 可覆盖内置端点，改用系统 usbmuxd。
+- `GPS_USB_WAIT_MS` 可调整等待设备授权的时间（默认 10000）；`RUST_LOG=info|debug` 可打开内置 usbmux 的日志。
+- 运行 `gps doctor` 可确认系统、usbmux 后端与配置目录。
 
-  ```bash
-  sudo apt install usbmuxd
-  sudo systemctl enable --now usbmuxd
-  ```
+#### WSL2
 
-- 当前用户需在 `plugdev`（或 `dialout`）组；部分系统需要 udev 规则才能非 root 访问 iPhone。
-- 运行 `gps doctor` 可确认系统、usbmuxd 地址与配置目录。
+WSL2 默认看不到 USB 设备，需要 Windows 侧安装 `usbipd-win` 并把 iPhone 附加到 WSL：
+
+```powershell
+winget install --id dorssel.usbipd-win -e --accept-source-agreements --accept-package-agreements
+# 管理员 PowerShell：
+& 'C:\Program Files\usbipd-win\usbipd.exe' list
+& 'C:\Program Files\usbipd-win\usbipd.exe' bind --busid <BUSID>
+& 'C:\Program Files\usbipd-win\usbipd.exe' attach --wsl --busid <BUSID>
+```
+
+测试完可用 `usbipd detach --busid <BUSID>` 把设备还给 Windows。若 WSL 用户无 USB 权限，可先用 `wsl -u root` 运行 `gps`。
 
 ## 安装与卸载
 
@@ -185,12 +195,19 @@ cargo build --release
 ./target/release/gps doctor
 ```
 
+`embedded-usbmux` feature 内置 usbmux 服务（Windows 为 netmuxd Apple 驱动后端 + 私有 TCP 端口，
+Linux 为 nusb 后端 + 私有 Unix socket），源码构建默认关闭，CI 与 Release 二进制在 Windows/Linux 上启用：
+
+```bash
+cargo build --release --features embedded-usbmux   # Windows / Linux
+```
+
 原生交叉目标（在对应 runner 上直接构建）：
 
 ```bash
 cargo build --release --target aarch64-apple-darwin
-cargo build --release --target x86_64-pc-windows-msvc
-cargo build --release --target x86_64-unknown-linux-gnu
+cargo build --release --target x86_64-pc-windows-msvc --features embedded-usbmux
+cargo build --release --target x86_64-unknown-linux-gnu --features embedded-usbmux
 ```
 
 GitHub Actions 先在 macos-15 / windows-latest / ubuntu-latest 三平台运行 `cargo test`，
@@ -199,16 +216,20 @@ GitHub Actions 先在 macos-15 / windows-latest / ubuntu-latest 三平台运行 
 ## 项目结构
 
 ```
-src/main.rs          # 全部实现（单文件）
+src/main.rs              # CLI、设备连接与定位会话
+src/embedded_usbmux.rs   # 内置 usbmux（Windows/Linux，feature 开关）
+vendor/netmuxd/          # 内置 usbmux 依赖（LGPL-2.1-only，仅 Windows/Linux 编译）
 Cargo.toml / Cargo.lock
-config/gps.json      # 默认坐标示例
-install.sh           # Release 二进制安装/卸载脚本
-.github/workflows    # 三平台测试、构建、发布
+config/gps.json          # 默认坐标示例
+install.sh               # Release 二进制安装/卸载脚本
+.github/workflows        # 三平台测试、构建、发布
 ```
 
 ## 许可证
 
-本项目采用 **GPL-3.0-or-later**，详见 `LICENSE`。运行时依赖 `idevice`（MIT）等开源库。
+本项目采用 **GPL-3.0-or-later**，详见 `LICENSE`。运行时依赖 `idevice`（MIT）等开源库；
+内置 usbmux 功能的 `vendor/netmuxd` 为 **LGPL-2.1-only**，其许可证全文随源码附在 `vendor/netmuxd/LICENSE`。
+该项目只在 Windows/Linux 构建且仅静态链接进本二进制，macOS 构建不包含它。
 
 ## 免责声明
 
