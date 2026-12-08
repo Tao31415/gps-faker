@@ -65,6 +65,22 @@ winget install --id Rustlang.Rustup -e --accept-source-agreements --accept-packa
 winget install --id Git.Git -e --accept-source-agreements --accept-package-agreements
 ```
 
+#### Windows 排障：提示「未找到通过 USB 连接的 iPhone」
+
+发布版默认使用内置 usbmux，通常不需要管 AMDS；但在 USB 设备重新枚举后（例如用 `usbipd` 把手机从 WSL 还给 Windows），AMDS 可能仍处于占用 usbmux 接口的异常状态，导致内置 usbmux 在验证配对会话时卡住。按以下顺序处理：
+
+1. 确认 iPhone 已解锁、已点过「信任此电脑」、开发者模式已开启。
+2. 在**管理员 PowerShell** 重启一次 AMDS，然后重跑 `gps info`：
+
+   ```powershell
+   Stop-Service "Apple Mobile Device Service"
+   Start-Service "Apple Mobile Device Service"
+   ```
+
+3. 若仍不行，重新插拔 USB 数据线（必要时换一个 USB 口）。
+4. 可用 `RUST_LOG=info gps info` 观察内置 usbmux 日志；若看到 `Registered USB device` 但仍失败，再检查手机端的信任弹窗。
+5. 若要临时改用 AMDS 验证，设置 `USBMUXD_SOCKET_ADDRESS=127.0.0.1:27015`；若该路径也报设备不存在，说明 AMDS 自身状态异常，按第 2、3 步恢复即可。
+
 ### Linux
 
 - x86_64 发行版。
