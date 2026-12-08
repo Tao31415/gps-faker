@@ -492,6 +492,12 @@ fn update(config: &Config) -> Result<(), String> {
     let current = std::env::current_exe().map_err(|e| e.to_string())?;
     let staged = current.with_extension("new");
     fs::copy(&binary_path, &staged).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("设置可执行权限失败: {}", e))?;
+    }
     println!("已下载到 {:?}，请替换当前可执行文件", staged);
     Ok(())
 }
