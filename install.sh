@@ -6,9 +6,9 @@
 #   ./install.sh uninstall       # remove the installed binary
 #   ./install.sh help            # show this help
 #
-# The repository is public. GITHUB_TOKEN is optional and only raises the
-# GitHub API rate limit:
-#   GITHUB_TOKEN=ghp_xxx ./install.sh
+# Downloads go through GitHub's public "latest/download" redirect endpoint.
+# No GitHub API is used, so there is no 60 req/hour rate limit and no token
+# is needed.
 #
 # Environment:
 #   GPS_INSTALL_DIR   install directory (default: "$HOME/.local/bin")
@@ -17,12 +17,12 @@
 set -euo pipefail
 
 REPO="Tao31415/gps-faker"
-API="https://api.github.com/repos/${REPO}/releases/latest"
+BASE="https://github.com/${REPO}/releases/latest/download"
 INSTALL_DIR="${GPS_INSTALL_DIR:-$HOME/.local/bin}"
 BINARY="gps"
 
 usage() {
-  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 fail() {
@@ -56,32 +56,18 @@ detect_asset() {
   esac
 }
 
-curl_auth() {
-  # shellcheck disable=SC2046
-  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    curl -fsSL --retry-all-errors --retry 5 --retry-delay 2 -H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" "$@"
-  else
-    curl -fsSL --retry-all-errors --retry 5 --retry-delay 2 -H "Accept: application/vnd.github+json" "$@"
-  fi
+fetch() {
+  # Retry only transient failures; a 403/404 is permanent and must not be retried.
+  curl -fsSL --connect-timeout 15 --max-time 300 \
+    --retry 3 --retry-connrefused --retry-delay 2 "$@"
 }
 
-json_field() {
-  # $1 = raw JSON, $2 = key name
-  printf '%s' "$1" | grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -1 \
-    | sed 's/.*:[[:space:]]*"\([^"]*\)"/\1/'
-}
-
-asset_url() {
-  # $1 = raw JSON, $2 = asset file name. Match on the URL's basename: splitting
-  # JSON on commas would separate an asset's "name" from its download URL.
-  local release="$1" name="$2" url
-  while IFS= read -r url; do
-    case "$url" in
-      */"$name") printf '%s\n' "$url"; return 0 ;;
-    esac
-  done < <(printf '%s' "$release" \
-    | grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*"' \
-    | sed 's/.*:[[:space:]]*"\([^"]*\)"/\1/')
+latest_tag() {
+  local headers
+  headers="$(curl -sSIL --max-time 20 "$BASE/SHA256SUMS" 2>/dev/null || true)"
+  printf '%s\n' "$headers" | tr -d '\r' \
+    | grep -i -m1 '^location:' \
+    | sed -n 's#.*/releases/download/\([^/]*\)/.*#\1#p'
 }
 
 sha256_of() {
@@ -95,25 +81,18 @@ sha256_of() {
 }
 
 do_install() {
-  local asset tag release binary_url sums_url expected actual
+  local asset tag expected actual target
   command -v curl >/dev/null 2>&1 || fail "需要 curl"
   asset="$(detect_asset)"
-  printf '获取最新版本信息…\n'
-  release="$(curl_auth "$API")" || fail "无法访问 GitHub API（可能是速率限制，请设置 GITHUB_TOKEN）"
-  tag="$(json_field "$release" tag_name)"
-  [[ -n "$tag" ]] || fail "暂无 Release 或 API 响应异常（可设置 GITHUB_TOKEN 后重试）"
-
-  binary_url="$(asset_url "$release" "$asset")"
-  sums_url="$(asset_url "$release" "SHA256SUMS")"
-  [[ -n "$binary_url" ]] || fail "Release 中没有资产 $asset"
-  [[ -n "$sums_url" ]] || fail "Release 中没有 SHA256SUMS"
+  tag="$(latest_tag)"
+  [[ -n "$tag" ]] || tag="最新版本"
 
   tmp="$(mktemp -d)"
   trap 'rm -rf "${tmp:-}"' EXIT
   printf '下载 %s（%s）…\n' "$tag" "$asset"
-  curl_auth -o "$tmp/$asset" "$binary_url" \
-    || fail "下载二进制失败（release-assets.githubusercontent.com 连接异常）。可尝试开启/关闭代理后重试：proxy 或 unproxy"
-  curl_auth -o "$tmp/SHA256SUMS" "$sums_url" \
+  fetch -o "$tmp/$asset" "$BASE/$asset" \
+    || fail "下载二进制失败，请检查网络或代理（proxy / unproxy）"
+  fetch -o "$tmp/SHA256SUMS" "$BASE/SHA256SUMS" \
     || fail "下载 SHA256SUMS 失败，请检查网络或代理"
 
   expected="$(awk -v n="$asset" '$2 == n || $2 == "*" n {print $1}' "$tmp/SHA256SUMS")"

@@ -127,7 +127,8 @@ chmod +x install.sh
 curl -fsSL https://raw.githubusercontent.com/Tao31415/gps-faker/main/install.sh | bash -s -- uninstall
 ```
 
-如需提高 GitHub API 速率限制，可选设置 `GITHUB_TOKEN`，公开仓库下不是必需的。
+安装脚本与 `gps update` 都走 GitHub 公开的 `releases/latest/download` 重定向地址，
+不调用 GitHub API，因此不受未认证请求的 60 次/小时速率限制，也不需要 token。
 
 ## 版本 / 环境检查 / 更新
 

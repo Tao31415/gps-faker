@@ -23,6 +23,7 @@ use std::time::Duration;
 mod embedded_usbmux;
 
 const VERSION: &str = "0.3.0";
+const REPO: &str = "Tao31415/gps-faker";
 const BANNER: &str = r#" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗
 ██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
 ██║  ███╗██████╔╝███████╗    █████╗  ███████║█████╔╝ █████╗  ██████╔╝
@@ -357,17 +358,59 @@ fn asset_name() -> &'static str {
     }
 }
 
+fn release_base() -> String {
+    format!("https://github.com/{}/releases/latest/download", REPO)
+}
+
 fn curl(url: &str, output: Option<&str>) -> Result<String, String> {
     let mut command = Command::new("curl");
-    command.arg("-fsSL").arg("--retry-all-errors").arg("--retry").arg("5").arg(url);
+    // Only retry transient failures (timeouts, connection refused, 5xx).
+    // A 403/404 is permanent and must not be retried six times.
+    command
+        .arg("-fsSL")
+        .arg("--connect-timeout")
+        .arg("15")
+        .arg("--max-time")
+        .arg("300")
+        .arg("--retry")
+        .arg("3")
+        .arg("--retry-connrefused")
+        .arg("--retry-delay")
+        .arg("2")
+        .arg(url);
     if let Some(path) = output {
         command.arg("-o").arg(path);
     }
     let result = command.output().map_err(|e| format!("curl 启动失败: {}", e))?;
     if !result.status.success() {
-        return Err(format!("curl 失败: {}", String::from_utf8_lossy(&result.stderr)));
+        let detail = String::from_utf8_lossy(&result.stderr).trim().to_string();
+        return Err(format!("下载失败 ({}): {}", url, detail));
     }
     Ok(String::from_utf8_lossy(&result.stdout).to_string())
+}
+
+/// Read the tag of the newest release from the redirect chain of the
+/// no-API download endpoint. Returns an empty string if it cannot be found.
+fn latest_tag() -> String {
+    let headers = Command::new("curl")
+        .arg("-sSIL")
+        .arg("--max-time")
+        .arg("20")
+        .arg(format!("{}/SHA256SUMS", release_base()))
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+        .unwrap_or_default();
+    for line in headers.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.to_ascii_lowercase().starts_with("location:") {
+            if let Some(tag) = line.split("/releases/download/").nth(1) {
+                if let Some(tag) = tag.split('/').next() {
+                    return tag.to_string();
+                }
+            }
+        }
+    }
+    String::new()
 }
 
 fn sha256(path: &str) -> Result<String, String> {
@@ -407,33 +450,35 @@ fn version() {
 }
 
 fn update(config: &Config) -> Result<(), String> {
-    let body = curl("https://api.github.com/repos/Tao31415/gps-faker/releases/latest", None)?;
-    let release: Value = serde_json::from_str(&body).map_err(|e| format!("解析 Release 失败: {}", e))?;
-    let tag = release
-        .get("tag_name")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Release 缺少 tag_name".to_string())?;
-    println!("最新版本: {}", tag);
-    if config.check {
-        return Ok(());
+    // No GitHub API: use the public "latest/download" redirect endpoint.
+    // This avoids the 60 req/hour unauthenticated API rate limit entirely.
+    let tag = latest_tag();
+    if tag.is_empty() {
+        println!("当前版本 {}，无法确定最新版本", VERSION);
+        if config.check {
+            return Ok(());
+        }
+    } else {
+        println!("当前版本 {}，最新版本 {}", VERSION, tag);
+        if config.check {
+            if tag.trim_start_matches('v') == VERSION {
+                println!("已是最新版本");
+            } else {
+                println!("有新版本 {}，可运行 `gps update` 下载", tag);
+            }
+            return Ok(());
+        }
     }
+
     let name = asset_name();
-    let find_url = |wanted: &str| -> Option<String> {
-        release
-            .get("assets")?
-            .as_array()?
-            .iter()
-            .find(|a| a.get("name").and_then(Value::as_str) == Some(wanted))
-            .and_then(|a| a.get("browser_download_url").and_then(Value::as_str).map(str::to_string))
-    };
-    let binary_url = find_url(name).ok_or_else(|| format!("Release 缺少 {}", name))?;
-    let sums_url = find_url("SHA256SUMS").ok_or_else(|| "Release 缺少 SHA256SUMS".to_string())?;
+    let base = release_base();
     let temp = std::env::temp_dir().join("gps-faker-update");
     fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
     let binary_path = temp.join(name);
     let sums_path = temp.join("SHA256SUMS");
-    curl(&binary_url, Some(binary_path.to_str().unwrap()))?;
-    curl(&sums_url, Some(sums_path.to_str().unwrap()))?;
+    println!("正在下载最新版本…");
+    curl(&format!("{}/{}", base, name), Some(binary_path.to_str().unwrap()))?;
+    curl(&format!("{}/SHA256SUMS", base), Some(sums_path.to_str().unwrap()))?;
     let sums = fs::read_to_string(&sums_path).map_err(|e| e.to_string())?;
     let expected = sums
         .lines()
