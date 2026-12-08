@@ -240,6 +240,7 @@ Cargo.toml / Cargo.lock
 config/gps.json          # 默认坐标示例
 install.sh               # Release 二进制安装/卸载脚本
 .github/workflows        # 三平台测试、构建、发布
+CHANGELOG.md             # 各版本变更记录
 ```
 
 ## 许可证
