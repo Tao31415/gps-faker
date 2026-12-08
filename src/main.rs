@@ -22,7 +22,7 @@ use std::time::Duration;
 #[cfg(all(feature = "embedded-usbmux", any(windows, target_os = "linux")))]
 mod embedded_usbmux;
 
-const VERSION: &str = "0.2.1";
+const VERSION: &str = "0.3.0";
 const BANNER: &str = r#" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗
 ██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
 ██║  ███╗██████╔╝███████╗    █████╗  ███████║█████╔╝ █████╗  ██████╔╝
