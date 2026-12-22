@@ -212,6 +212,10 @@ cargo build --release
 ./target/release/gps doctor
 ```
 
+也可使用 `make release`：自动识别当前操作系统与架构（Windows / macOS / Linux），
+按平台启用 `embedded-usbmux`（Windows / Linux），输出 `dist/gps-<os>-<arch>[.exe]`；
+`make test` 运行测试，`make clean` 清理 `dist/`。
+
 `embedded-usbmux` feature 内置 usbmux 服务（Windows 为 netmuxd Apple 驱动后端 + 私有 TCP 端口，
 Linux 为 nusb 后端 + 私有 Unix socket），源码构建默认关闭，CI 与 Release 二进制在 Windows/Linux 上启用：
 
