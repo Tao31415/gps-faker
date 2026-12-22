@@ -2,6 +2,15 @@
 
 Changes are grouped by release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.3.4] - 2026-12-22
+
+### Added
+- `Makefile` with OS/arch detection for release builds (`make release`, `make test`, `make clean`), producing `dist/gps-<os>-<arch>[.exe]` matching the release asset names.
+
+### Fixed
+- `gps update` now automatically replaces the running executable instead of only staging `gps.new` (Unix rename; Windows `.old` rotation with rollback on failure).
+- Failed downloads caused by curl `--retry` exiting 0 on TLS errors now report the curl error instead of a misleading `No such file or directory (os error 2)`.
+
 ## [v0.3.3] - 2026-12-22
 
 ### Changed
