@@ -25,8 +25,23 @@ const WAIT_TIMEOUT_MS: u32 = 5000;
 // Service Control Manager access rights.
 const SC_MANAGER_CONNECT: u32 = 0x0001;
 const SERVICE_START: u32 = 0x0010;
+const SERVICE_STOP: u32 = 0x0020;
 const SERVICE_QUERY_STATUS: u32 = 0x0004;
 const ERROR_SERVICE_ALREADY_RUNNING: i32 = 1056;
+// Service control codes.
+const SERVICE_CONTROL_STOP: u32 = 0x0001;
+
+/// Win32 SERVICE_STATUS. Required as the output buffer for ControlService.
+#[repr(C)]
+struct ServiceStatus {
+    service_type: u32,
+    current_state: u32,
+    controls_accepted: u32,
+    win32_exit_code: u32,
+    service_specific_exit_code: u32,
+    check_point: u32,
+    wait_hint: u32,
+}
 
 #[repr(C)]
 struct ProcessEntry32W {
@@ -63,7 +78,71 @@ unsafe extern "system" {
     fn OpenSCManagerW(machine: *const u16, database: *const u16, access: u32) -> ffi::Handle;
     fn OpenServiceW(scm: ffi::Handle, name: *const u16, access: u32) -> ffi::Handle;
     fn StartServiceW(service: ffi::Handle, num_args: u32, args: *const *const u16) -> ffi::Bool;
+    // advapi32 exports this symbol without an A/W suffix.
+    fn ControlService(
+        service: ffi::Handle,
+        control: u32,
+        status: *mut ServiceStatus,
+    ) -> ffi::Bool;
     fn CloseServiceHandle(handle: ffi::Handle) -> ffi::Bool;
+}
+
+/// Stop AMDS cleanly through the Service Control Manager (equivalent to
+/// `Stop-Service`). This is a graceful stop, so the service's failure-recovery
+/// action (restart on failure) is NOT triggered — unlike TerminateProcess.
+/// Returns true if the service was stopped or was already stopped.
+fn stop_amds_service() -> bool {
+    let scm = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT) };
+    if ffi::is_invalid(scm) {
+        warn!(
+            "kill-amds: OpenSCManager failed: {}",
+            io::Error::last_os_error()
+        );
+        return false;
+    }
+    let name = wide(AMDS_SERVICE_NAME);
+    let service = unsafe {
+        OpenServiceW(
+            scm,
+            name.as_ptr(),
+            SERVICE_STOP | SERVICE_QUERY_STATUS,
+        )
+    };
+    if ffi::is_invalid(service) {
+        let err = io::Error::last_os_error();
+        unsafe { CloseServiceHandle(scm) };
+        if err.raw_os_error() == Some(1060) {
+            // ERROR_SERVICE_DOES_NOT_EXIST
+            return true;
+        }
+        warn!("kill-amds: OpenService failed: {err}");
+        return false;
+    }
+    let mut status = ServiceStatus {
+        service_type: 0,
+        current_state: 0,
+        controls_accepted: 0,
+        win32_exit_code: 0,
+        service_specific_exit_code: 0,
+        check_point: 0,
+        wait_hint: 0,
+    };
+    let ok = unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut status) };
+    unsafe {
+        CloseServiceHandle(service);
+        CloseServiceHandle(scm);
+    }
+    if ok != ffi::FALSE {
+        info!("kill-amds: stopped service \"{AMDS_SERVICE_NAME}\" via SCM");
+        return true;
+    }
+    let err = io::Error::last_os_error();
+    // 1062 = ERROR_SERVICE_NOT_ACTIVE (already stopped)
+    if err.raw_os_error() == Some(1062) {
+        return true;
+    }
+    warn!("kill-amds: ControlService(STOP) failed: {err}");
+    false
 }
 
 /// Snapshot the running processes, terminate any that match AMDS, and return
@@ -71,6 +150,14 @@ unsafe extern "system" {
 /// relaunched via [`restart_amds`]). Blocking Win32 calls; run from a blocking
 /// context.
 pub fn kill_amds() -> Vec<String> {
+    // Prefer a graceful SCM stop: it does not trigger AMDS's failure-recovery
+    // "restart on failure" action, and works without needing to open a SYSTEM
+    // process with PROCESS_TERMINATE rights.
+    if stop_amds_service() {
+        return Vec::new();
+    }
+    // Fallback: kill the process directly (may fail without elevation and may
+    // be undone by SCM's restart-on-failure).
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if ffi::is_invalid(snapshot) {
         warn!(

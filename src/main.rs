@@ -22,7 +22,7 @@ use std::time::Duration;
 #[cfg(all(feature = "embedded-usbmux", any(windows, target_os = "linux")))]
 mod embedded_usbmux;
 
-const VERSION: &str = "0.3.2";
+const VERSION: &str = "0.3.3";
 const REPO: &str = "Tao31415/gps-faker";
 const BANNER: &str = r#" ██████╗ ██████╗ ███████╗    ███████╗ █████╗ ██╗  ██╗███████╗██████╗
 ██╔════╝ ██╔══██╗██╔════╝    ██╔════╝██╔══██╗██║ ██╔╝██╔════╝██╔══██╗
@@ -36,6 +36,8 @@ struct Config {
     command: String,
     lat: f64,
     lng: f64,
+    lat_decimals: usize,
+    lng_decimals: usize,
     interval: u64,
     count: u64,
     udid: Option<String>,
@@ -52,6 +54,8 @@ impl Default for Config {
             command: "loop".into(),
             lat: 30.489749,
             lng: 114.464684,
+            lat_decimals: 6,
+            lng_decimals: 6,
             interval: 1000,
             count: 0,
             udid: None,
@@ -101,8 +105,14 @@ fn parse_args() -> Result<Config, String> {
                 i += 1;
                 let value = args.get(i).ok_or_else(|| format!("{} 缺少参数", arg))?.clone();
                 match arg.as_str() {
-                    "--lat" => config.lat = value.parse().map_err(|_| "--lat 必须是数字")?,
-                    "--lng" => config.lng = value.parse().map_err(|_| "--lng 必须是数字")?,
+                    "--lat" => {
+                        config.lat = value.parse().map_err(|_| "--lat 必须是数字")?;
+                        config.lat_decimals = decimals_of(&value);
+                    }
+                    "--lng" => {
+                        config.lng = value.parse().map_err(|_| "--lng 必须是数字")?;
+                        config.lng_decimals = decimals_of(&value);
+                    }
                     "--interval" => config.interval = value.parse().map_err(|_| "--interval 必须是整数")?,
                     "--count" => config.count = value.parse().map_err(|_| "--count 必须是整数")?,
                     "--udid" => config.udid = Some(value),
@@ -218,30 +228,59 @@ async fn device_info(provider: &dyn IdeviceProvider, config: &Config) -> Result<
     Ok(())
 }
 
-fn randomize(raw: &str) -> Result<f64, String> {
-    if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
-        return Err(format!("无效坐标: {}", raw));
+/// 随机抖动的边长（米）：以中心点为原点，在该边长的正方形内均匀取点。
+const JITTER_SIDE_METERS: f64 = 10.0;
+
+const WGS84_A: f64 = 6_378_137.0;
+const WGS84_F: f64 = 1.0 / 298.257_223_563;
+
+/// 解析坐标字符串的小数位数（用于让抖动结果保持相同精度）。
+fn decimals_of(raw: &str) -> usize {
+    match raw.find('.') {
+        Some(dot) => raw[dot + 1..].len(),
+        None => 0,
     }
-    let mut value = raw.to_string();
-    if let Some(dot) = value.find('.') {
-        let missing = 10usize.saturating_sub(value.len() - dot - 1);
-        if missing > 0 {
-            let mut rng = rand::rng();
-            for _ in 0..missing {
-                value.push(char::from(b'0' + rng.random_range(0..10)));
-            }
-        }
-    } else {
-        value.push('.');
-        let mut rng = rand::rng();
-        for _ in 0..10 {
-            value.push(char::from(b'0' + rng.random_range(0..10)));
-        }
-    }
-    value.parse::<f64>().map_err(|e| format!("坐标解析失败: {}", e))
 }
 
-fn read_gps_file(path: &str) -> Result<(f64, f64), String> {
+/// WGS84 椭球下，给定纬度处纬度方向每度对应的米数。
+fn meters_per_degree_lat(lat: f64) -> f64 {
+    let e2 = WGS84_F * (2.0 - WGS84_F);
+    let phi = lat.to_radians();
+    let m = WGS84_A * (1.0 - e2) / (1.0 - e2 * phi.sin().powi(2)).powf(1.5);
+    std::f64::consts::PI * m / 180.0
+}
+
+/// WGS84 椭球下，给定纬度处经度方向每度对应的米数。
+fn meters_per_degree_lng(lat: f64) -> f64 {
+    let e2 = WGS84_F * (2.0 - WGS84_F);
+    let phi = lat.to_radians();
+    let n = WGS84_A / (1.0 - e2 * phi.sin().powi(2)).sqrt();
+    std::f64::consts::PI * n * phi.cos() / 180.0
+}
+
+/// 以 (center_lat, center_lng) 为中心，在边长 `side_meters` 的正方形内均匀随机，
+/// 结果四舍五入到 `decimals` 位小数（与输入精度保持一致）。
+fn square_jitter(
+    center_lat: f64,
+    center_lng: f64,
+    lat_decimals: usize,
+    lng_decimals: usize,
+    side_meters: f64,
+) -> (f64, f64) {
+    let mut rng = rand::rng();
+    let lat_offset =
+        (rng.random::<f64>() - 0.5) * side_meters / meters_per_degree_lat(center_lat);
+    let lng_offset =
+        (rng.random::<f64>() - 0.5) * side_meters / meters_per_degree_lng(center_lat);
+    let lat = center_lat + lat_offset;
+    let lng = center_lng + lng_offset;
+    let lat = format!("{:.*}", lat_decimals, lat).parse::<f64>().unwrap_or(center_lat);
+    let lng = format!("{:.*}", lng_decimals, lng).parse::<f64>().unwrap_or(center_lng);
+    (lat, lng)
+}
+
+/// 从 GPS 文件读取中心坐标及其小数位数（不在此处随机化）。
+fn read_gps_file(path: &str) -> Result<(f64, f64, usize, usize), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("读取 {} 失败: {}", path, e))?;
     let data: Value = serde_json::from_str(&text).map_err(|e| format!("GPS 文件不是合法 JSON: {}", e))?;
     let raw = |key: &str| -> Result<String, String> {
@@ -251,12 +290,20 @@ fn read_gps_file(path: &str) -> Result<(f64, f64), String> {
             _ => Err(format!("GPS 文件缺少 {}", key)),
         }
     };
-    let lat = randomize(&raw("lat")?)?;
-    let lng = randomize(&raw("lng")?)?;
+    let raw_lat = raw("lat")?;
+    let raw_lng = raw("lng")?;
+    let lat = raw_lat
+        .parse::<f64>()
+        .map_err(|_| format!("GPS 文件 lat 无效: {}", raw_lat))?;
+    let lng = raw_lng
+        .parse::<f64>()
+        .map_err(|_| format!("GPS 文件 lng 无效: {}", raw_lng))?;
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
         return Err("坐标超出范围".into());
     }
-    Ok((lat, lng))
+    let lat_decimals = decimals_of(&raw_lat);
+    let lng_decimals = decimals_of(&raw_lng);
+    Ok((lat, lng, lat_decimals, lng_decimals))
 }
 
 async fn location_session(provider: &dyn IdeviceProvider, config: &Config) -> Result<(), String> {
@@ -292,11 +339,18 @@ async fn location_session(provider: &dyn IdeviceProvider, config: &Config) -> Re
         return Ok(());
     }
 
-    let mut latitude = config.lat;
-    let mut longitude = config.lng;
+    // 中心坐标：来自 gps.json（每轮重读）或显式 / 默认 --lat/--lng。
+    // 每轮再在边长 10m 的正方形内随机，得到本轮实际下发的坐标。
+    let mut center_lat = config.lat;
+    let mut center_lng = config.lng;
+    let mut lat_decimals = config.lat_decimals;
+    let mut lng_decimals = config.lng_decimals;
     log_info(
         &format!(
-            "开始循环 | 间隔 {} ms | 次数 {}",
+            "开始循环 | 中心 {:.6},{:.6} | 随机范围 ±{:.1}m | 间隔 {} ms | 次数 {}",
+            center_lat,
+            center_lng,
+            JITTER_SIDE_METERS / 2.0,
             config.interval,
             if config.count == 0 { "无限".to_string() } else { config.count.to_string() }
         ),
@@ -308,9 +362,11 @@ async fn location_session(provider: &dyn IdeviceProvider, config: &Config) -> Re
     loop {
         if let Some(path) = &config.gps_file {
             match read_gps_file(path) {
-                Ok((lat, lng)) => {
-                    latitude = lat;
-                    longitude = lng;
+                Ok((lat, lng, ld, gd)) => {
+                    center_lat = lat;
+                    center_lng = lng;
+                    lat_decimals = ld;
+                    lng_decimals = gd;
                 }
                 Err(error) => {
                     emit("gps_error", json!({"error": error}));
@@ -318,6 +374,13 @@ async fn location_session(provider: &dyn IdeviceProvider, config: &Config) -> Re
                 }
             }
         }
+        let (latitude, longitude) = square_jitter(
+            center_lat,
+            center_lng,
+            lat_decimals,
+            lng_decimals,
+            JITTER_SIDE_METERS,
+        );
         client
             .set(latitude, longitude)
             .await
@@ -328,7 +391,13 @@ async fn location_session(provider: &dyn IdeviceProvider, config: &Config) -> Re
             json!({"iteration": iteration, "latitude": latitude, "longitude": longitude}),
         );
         if config.verbose {
-            log_info(&format!("[{}] lat={:.10} lng={:.10}", iteration, latitude, longitude), config);
+            log_info(
+                &format!(
+                    "[{}] lat={:.*} lng={:.*}",
+                    iteration, lat_decimals, latitude, lng_decimals, longitude
+                ),
+                config,
+            );
         }
         if config.count > 0 && iteration >= config.count {
             break;
@@ -562,21 +631,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn randomize_pads_to_ten_decimals() {
-        let value = randomize("30.489749").expect("valid coordinate");
-        assert!((value - 30.489749).abs() < 0.0001);
+    fn decimals_of_counts_fraction_digits() {
+        assert_eq!(decimals_of("30.493434"), 6);
+        assert_eq!(decimals_of("114"), 0);
+        assert_eq!(decimals_of("-7.12"), 2);
     }
 
     #[test]
-    fn randomize_handles_integer_input() {
-        let value = randomize("114").expect("valid coordinate");
-        assert!((value - 114.0).abs() < 1.0);
+    fn meters_per_degree_matches_wgs84_at_center() {
+        // 中心 30.493434N：纬度方向约 110860 m/度，经度方向约 96005 m/度。
+        let lat_m = meters_per_degree_lat(30.493434);
+        let lng_m = meters_per_degree_lng(30.493434);
+        assert!((lat_m - 110860.8).abs() < 1.0, "lat m/deg = {}", lat_m);
+        assert!((lng_m - 96005.4).abs() < 1.0, "lng m/deg = {}", lng_m);
     }
 
     #[test]
-    fn randomize_rejects_invalid_input() {
-        assert!(randomize("abc").is_err());
-        assert!(randomize("").is_err());
+    fn square_jitter_stays_within_ten_meter_square() {
+        let (clat, clng) = (30.493434, 114.476313);
+        let lat_m = meters_per_degree_lat(clat);
+        let lng_m = meters_per_degree_lng(clat);
+        for _ in 0..500 {
+            let (lat, lng) = square_jitter(clat, clng, 6, 6, JITTER_SIDE_METERS);
+            let offset_lat_m = (lat - clat).abs() * lat_m;
+            let offset_lng_m = (lng - clng).abs() * lng_m;
+            // 半边长 5m，四舍五入到 6 位小数后再多留一点浮点容差。
+            assert!(offset_lat_m <= 5.2, "lat offset {} m", offset_lat_m);
+            assert!(offset_lng_m <= 5.2, "lng offset {} m", offset_lng_m);
+        }
+    }
+
+    #[test]
+    fn square_jitter_rounds_to_requested_precision() {
+        let (lat, lng) = square_jitter(30.493434, 114.476313, 6, 4, JITTER_SIDE_METERS);
+        // 值应分别量化到 6 位和 4 位小数（f64 的 to_string 会省略末尾 0，
+        // 因此用“乘以 10^n 后为整数”来验证精度，而不是数字符串位数）。
+        assert!((lat * 1e6 - (lat * 1e6).round()).abs() < 1e-6, "lat = {}", lat);
+        assert!((lng * 1e4 - (lng * 1e4).round()).abs() < 1e-6, "lng = {}", lng);
+    }
+
+    #[test]
+    fn read_gps_file_returns_center_and_decimals() {
+        let path = std::env::temp_dir().join("gps-faker-test.json");
+        fs::write(&path, r#"{"lat": 30.493434, "lng": 114.476313}"#).unwrap();
+        let (lat, lng, ld, gd) = read_gps_file(path.to_str().unwrap()).expect("valid file");
+        assert!((lat - 30.493434).abs() < 1e-9);
+        assert!((lng - 114.476313).abs() < 1e-9);
+        assert_eq!(ld, 6);
+        assert_eq!(gd, 6);
+        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -584,5 +687,7 @@ mod tests {
         let config = Config::default();
         assert!((config.lat - 30.489749).abs() < 1e-9);
         assert!((config.lng - 114.464684).abs() < 1e-9);
+        assert_eq!(config.lat_decimals, 6);
+        assert_eq!(config.lng_decimals, 6);
     }
 }

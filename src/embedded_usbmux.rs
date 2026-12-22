@@ -27,8 +27,8 @@ fn private_addr() -> Result<(UsbmuxdAddr, NetmuxdConfig), String> {
         use_mdns: false,
         use_usb: true,
         apple_mux: true,
-        kill_amds: false,
-        restart_amds_on_exit: false,
+        kill_amds: true,
+        restart_amds_on_exit: true,
         upstream: None,
     };
     Ok((

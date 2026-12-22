@@ -2,6 +2,15 @@
 
 Changes are grouped by release. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.3.3] - 2026-12-22
+
+### Changed
+- GPS jitter now picks a uniform random point inside a 10m x 10m square centered on the configured coordinate (was: appending random decimal digits up to 10 places). Output keeps the same number of decimal places as the input.
+- Default behavior: with no arguments, `gps.json` in the current directory is used as the center and jitter is enabled; explicit `--lat`/`--lng` are also treated as a jitter center.
+
+### Fixed
+- Windows embedded usbmux now stops Apple Mobile Device Service (AMDS) cleanly via the SCM (`SERVICE_CONTROL_STOP`) when started, and restarts it on exit. This avoids the failure-recovery "restart on failure" that revived AMDS 60s after a forced kill, and no longer requires killing a SYSTEM process directly.
+
 ## [v0.3.2] - 2026-12-08
 
 ### Fixed
