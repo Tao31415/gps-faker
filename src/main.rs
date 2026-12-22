@@ -448,12 +448,22 @@ fn curl(url: &str, output: Option<&str>) -> Result<String, String> {
         .arg("2")
         .arg(url);
     if let Some(path) = output {
+        // Remove any stale file so a failed curl cannot be mistaken for a
+        // successful download when curl --retry exits 0 after TLS errors.
+        let _ = fs::remove_file(path);
         command.arg("-o").arg(path);
     }
     let result = command.output().map_err(|e| format!("curl 启动失败: {}", e))?;
+    let stderr = String::from_utf8_lossy(&result.stderr).trim().to_string();
     if !result.status.success() {
-        let detail = String::from_utf8_lossy(&result.stderr).trim().to_string();
-        return Err(format!("下载失败 ({}): {}", url, detail));
+        return Err(format!("下载失败 ({}): {}", url, stderr));
+    }
+    // curl with --retry can exit 0 after exhausting retries on some TLS errors,
+    // leaving the -o target missing; do not let that surface as a bare ENOENT.
+    if let Some(path) = output {
+        if !fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+            return Err(format!("下载失败 ({}): 未生成文件{}", url, if stderr.is_empty() { String::new() } else { format!(": {}", stderr) }));
+        }
     }
     Ok(String::from_utf8_lossy(&result.stdout).to_string())
 }
@@ -567,7 +577,31 @@ fn update(config: &Config) -> Result<(), String> {
         fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("设置可执行权限失败: {}", e))?;
     }
-    println!("已下载到 {:?}，请替换当前可执行文件", staged);
+    replace_current_exe(&current, &staged)?;
+    println!("已更新并替换当前可执行文件");
+    Ok(())
+}
+
+/// Atomically replace the running executable with the staged binary.
+/// On Unix, rename over a running binary is allowed. On Windows the running
+/// exe is locked, so rotate it to `.old` (deleted on next update or best-effort).
+fn replace_current_exe(current: &Path, staged: &Path) -> Result<(), String> {
+    let backup = current.with_extension("old");
+    let _ = fs::remove_file(&backup);
+
+    #[cfg(unix)]
+    fs::rename(staged, current).map_err(|e| format!("替换可执行文件失败: {}", e))?;
+
+    #[cfg(windows)]
+    {
+        fs::rename(current, &backup).map_err(|e| format!("备份当前可执行文件失败: {}", e))?;
+        if let Err(e) = fs::rename(staged, current) {
+            let _ = fs::rename(&backup, current);
+            return Err(format!("替换可执行文件失败: {}", e));
+        }
+        let _ = fs::remove_file(&backup);
+    }
+
     Ok(())
 }
 
